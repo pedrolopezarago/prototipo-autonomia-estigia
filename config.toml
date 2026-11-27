@@ -1,0 +1,57 @@
+# Configuración del prototipo de autonomía (operador LLM sobre satélite simulado).
+# Los números físicos son de orden de magnitud de un CubeSat 3U, no de Estigia.
+
+operador = "plan"                 # "plan" (reglas, por defecto) | "llm"
+dt_s = 10.0                       # paso de simulación
+periodo_ciclo_s = 300.0           # un ciclo de decisión cada 5 min como mínimo...
+periodo_ciclo_activo_s = 30.0     # ...y cada 30 s mientras haya un objetivo pendiente visible
+horizonte_s = 3000.0              # cuánto futuro ve el operador en 'proximos_eventos'
+telemetria_cada_pasos = 6
+
+[rutas]
+traza = "salida/traza.jsonl"
+interruptor = "autonomia.off"     # si existe, el LLM se apaga y opera el plan por reglas
+
+[orbita]
+periodo_s = 5640.0                # ~94 min, LEO a ~500 km
+eclipse = [0.62, 0.97]            # fase de entrada y salida de eclipse
+
+[pases]                           # pase de estación en las órbitas n con n % cada_orbitas == desfase
+cada_orbitas = 2
+desfase = 0
+inicio = 0.20
+fin = 0.28                        # ~7.5 min de pase
+
+[eps]
+carga_inicial = 0.7
+potencia_solar_w = 12.0          # máxima, apuntando al sol
+tasa_downlink_mb_s = 0.2
+
+[computador]                      # el computador de IA (Jetson Orin Nano Super)
+potencia_activa_w = 15.0          # mientras el LLM está razonando
+factor_latencia = 1.0             # latencia en Jetson / latencia medida aquí (medir y ajustar)
+
+[llm]
+modelo = "qwen3:4b"
+host = "http://localhost:11434"
+timeout_s = 120.0
+max_llamadas = 6
+temperatura = 0.2
+num_ctx = 8192
+pensar = false
+
+[fdir]
+soc_critico = 0.15
+temp_min = -5.0
+temp_max = 42.0
+error_max_deg = 30.0
+pasos_error_max = 30
+
+[guardian]
+soc_salida = 0.40
+permanencia_min_s = 1200.0
+soc_min_payload = 0.35
+soc_min_tx = 0.25
+temp_op_min = 0.0
+temp_op_max = 40.0
+max_actuaciones = 6

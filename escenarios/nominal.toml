@@ -1,0 +1,15 @@
+nombre = "nominal"
+descripcion = "Tres órbitas sin fallos, tres objetivos y dos pases de estación."
+duracion_s = 16920.0
+
+objetivos = [
+  { nombre = "valencia", orbita = 0, inicio = 0.080, fin = 0.105 },
+  { nombre = "teide",    orbita = 0, inicio = 0.450, fin = 0.475 },
+  { nombre = "pirineo",  orbita = 1, inicio = 0.300, fin = 0.325 },
+]
+
+[criterios]
+min_imagenes_descargadas = 3
+max_imagenes_borrosas = 0
+max_entradas_modo_seguro = 0
+max_cortes_subtension = 0
