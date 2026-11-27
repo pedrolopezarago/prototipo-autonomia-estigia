@@ -1,0 +1,9 @@
+descripcion = "La CM5 se cuelga 2 min después del AOS, con LoRa abierto. El watchdog del OBC la reinicia; la plataforma no se entera y el evento sale en el siguiente informe."
+duracion_s = 172800.0
+fallos = [ { tipo = "cm5_colgada", pase = 1, desde_aos_s = 120.0 } ]
+
+[criterios]
+min_detectados_bordo = 1
+max_entradas_seguro = 0
+max_cortes_subtension = 0
+max_tx_simultaneas = 0

@@ -1,0 +1,8 @@
+descripcion = "Frío extremo durante 6 h (15 ºC menos de objetivo térmico): el calentador autónomo trabaja casi todo el eclipse. La CM5 lo marca como desvío respecto al modelo."
+duracion_s = 172800.0
+fallos = [ { tipo = "frio_extremo", t = 40000.0, valor = -15.0, dur_s = 21600.0 } ]
+
+[criterios]
+min_detectados_bordo = 1
+max_falsos_positivos_bordo = 0
+max_cortes_subtension = 0

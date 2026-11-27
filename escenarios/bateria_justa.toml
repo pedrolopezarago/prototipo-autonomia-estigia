@@ -1,0 +1,16 @@
+descripcion = "Generación baja (2,3 W en iluminación) y batería al 55 %. Sin autonomía, una comprobación de salud fallida lleva a modo seguro; con ella, CERRAR_PASE llega a tiempo."
+duracion_s = 172800.0
+
+[config.eps]
+generacion_iluminado_w = 2.3
+carga_inicial = 0.55
+
+[config.autonomia]
+modo_inicial = "ACTIVA"
+generacion_esperada_w = 2.3
+
+[criterios]
+max_entradas_seguro = 0
+max_cortes_subtension = 0
+min_cierres_aceptados = 1
+min_pases_carga_util = 5

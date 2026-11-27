@@ -1,6 +1,6 @@
 # Fase 0 · Decisiones de arranque (borrador)
 
-> **Nota (27-11-2026):** este documento describe el diseño inicial (caso B: clasificar un evento de telemetría con una sola acción, `encolar_downlink`). El prototipo ha pasado a ser un operador que opera un satélite simulado con un catálogo cerrado de comandos, un guardián (G1–G9), un FDIR y un plan por reglas de respaldo (ver el README). Eso amplía la frase de límite de la sección 1 y sustituye las secciones 2, 5 y 6. Hay que revisar con el equipo si se acepta el cambio de alcance y actualizar este documento.
+> **Sustituido (27-11-2026).** Este documento recoge el diseño inicial (caso B, con una sola acción, `encolar_downlink`). El diseño vigente está en [.plans/autonomia-estigia-spec.md](../.plans/autonomia-estigia-spec.md), y su §2 trae la nueva frase de límite. La parte del caso B que sobrevive es la clasificación de telemetría, que ahora es el análisis del volcado completo a bordo. Falta revisarlo con el equipo.
 
 Estado: **propuesta, pendiente de validar por el equipo**. Fecha: 2026-11-13.
 

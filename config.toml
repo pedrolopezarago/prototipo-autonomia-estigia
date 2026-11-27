@@ -1,57 +1,114 @@
-# Configuración del prototipo de autonomía (operador LLM sobre satélite simulado).
-# Los números físicos son de orden de magnitud de un CubeSat 3U, no de Estigia.
+# Prototipo de autonomía de Estigia (CubeSat 2U, Pluton UPV). Spec: .plans/autonomia-estigia-spec.md
+# PROVISIONAL = sustituir por datos del equipo (Mission Analysis, IA, FSW) o por medidas de banco.
 
-operador = "plan"                 # "plan" (reglas, por defecto) | "llm"
-dt_s = 10.0                       # paso de simulación
-periodo_ciclo_s = 300.0           # un ciclo de decisión cada 5 min como mínimo...
-periodo_ciclo_activo_s = 30.0     # ...y cada 30 s mientras haya un objetivo pendiente visible
-horizonte_s = 3000.0              # cuánto futuro ve el operador en 'proximos_eventos'
-telemetria_cada_pasos = 6
+decisor = "reglas"                 # "reglas" (vuelo) | "llm" (solo para comparar, en otra máquina)
+dt_s = 5.0
 
 [rutas]
 traza = "salida/traza.jsonl"
-interruptor = "autonomia.off"     # si existe, el LLM se apaga y opera el plan por reglas
+interruptor = "autonomia.off"      # si existe, la autonomía queda en OFF en la CM5
 
 [orbita]
-periodo_s = 5640.0                # ~94 min, LEO a ~500 km
-eclipse = [0.62, 0.97]            # fase de entrada y salida de eclipse
+altitud_km = 500.0                 # PROVISIONAL
+inclinacion_deg = 51.6             # PROVISIONAL: no heliosíncrona de inclinación media (TFM); confirmar con Mission Analysis
+raan_deg = 0.0
+argumento_latitud_deg = 0.0
+dia_del_anio = 80
+paso_efemerides_s = 10.0
 
-[pases]                           # pase de estación en las órbitas n con n % cada_orbitas == desfase
-cada_orbitas = 2
-desfase = 0
-inicio = 0.20
-fin = 0.28                        # ~7.5 min de pase
+[estacion]                         # ETSIT UPV
+latitud_deg = 39.482
+longitud_deg = -0.346
+elevacion_min_deg = 15.0           # AOS/LOS (TFM §1.3.4.3)
 
-[eps]
-carga_inicial = 0.7
-potencia_solar_w = 12.0          # máxima, apuntando al sol
-tasa_downlink_mb_s = 0.2
+[eps]                              # ISIS ICEPS2 + paneles 2U-BMSP
+capacidad_wh = 22.0                # PROVISIONAL: batería 2S1P
+carga_inicial = 0.75
+generacion_iluminado_w = 3.5       # PROVISIONAL: media en iluminación con paneles en el cuerpo y sin apuntamiento fino
+variacion_actitud = 0.10           # variación por giro lento
+periodo_giro_s = 600.0
+ruido_medida = 0.03
+plataforma_base_w = 1.0            # PROVISIONAL: OBC + receptor TTC + EPS
+adcs_w = 0.2                       # PROVISIONAL: iMTQ
+ttc_tx_w = 3.0                     # PROVISIONAL
+calentador_w = 1.5                 # PROVISIONAL
+lcl_rearme_s = 10.0                # rearme automático de los LCL del PDU
 
-[computador]                      # el computador de IA (Jetson Orin Nano Super)
-potencia_activa_w = 15.0          # mientras el LLM está razonando
-factor_latencia = 1.0             # latencia en Jetson / latencia medida aquí (medir y ajustar)
+[termico]
+umbral_calentador_c = 15.0         # calentador autónomo del ICEPS2 (TFM §1.3.2.4)
+temp_inicial_c = 18.0
+objetivo_iluminado_c = 25.0        # PROVISIONAL: modelo térmico de un nodo
+objetivo_eclipse_c = 5.0
+constante_s = 4000.0
+calentamiento_c_s = 0.004
+calentamiento_cm5_c_s = 0.0005
 
-[llm]
-modelo = "qwen3:4b"
+[carga_util]                       # CM5 + pasarela LoRa
+modo_potencia = "peor_caso"        # "peor_caso" (cota de 10 W todo el tiempo encendida) | "desglose"
+peor_caso_w = 10.0                 # cota superior de la carga útil (dato del equipo)
+cm5_reposo_w = 3.0                 # PROVISIONAL (solo en desglose)
+cm5_inferencia_w = 4.5             # PROVISIONAL
+lora_rx_w = 0.5                    # PROVISIONAL
+lora_tx_w = 2.0                    # PROVISIONAL: 30 dBm
+arranque_cm5_s = 40.0              # PROVISIONAL
+watchdog_cm5_s = 30.0
+
+[chatbot]                          # el chatbot es independiente; aquí solo cuentan su tiempo y su energía
+tokens_respuesta = 60
+tokens_s = 5.0                     # PROVISIONAL: medir en la CM5
+ttft_s = 2.0
+
+[trafico]
+usuarios = 2
+intervalo_s = 60.0
+semilla = 1
+
+[pase]                             # cronograma del TFM §1.3.4.3
+t1_s = 60.0                        # propuesta del prototipo: arranque (40 s) + volcado CAN (~3 s) + análisis + margen. Ver barrido
+t2_s = 30.0
+subida_s = 15.0
+lora_s = 45.0
+bajada_ttc_s = 30.0                # tiempo efectivo de bajada durante la fase TTC
+
+[ttc]
+tasa_bps = 9600.0                  # entre 1200 y 19200 (TFM §1.3.2.3)
+eficiencia = 0.7
+baliza_bytes = 200
+
+[can]
+tasa_bps = 1000000.0
+eficiencia = 0.5
+
+[obc]                              # lo decide FSW; valores PROVISIONALES
+soc_seguro = 0.25                  # FDIR
+soc_min_carga_util = 0.50          # comprobación de salud en AOS−t1
+soc_salida_seguro = 0.45
+permanencia_seguro_s = 1800.0
+temp_min_c = 0.0
+temp_max_c = 45.0
+corte_subtension = 0.05
+tierra_sale_de_seguro = true       # tierra manda salir del modo seguro en un pase si la telemetría lo permite
+tierra_recibe_eventos = true       # el registro de eventos también baja por TTC (línea base conservadora)
+
+[autonomia]                        # servicio de la CM5
+modo_inicial = "SOMBRA"            # OFF | SOMBRA | ACTIVA. En vuelo empieza en sombra
+coste_analisis_s_muestra = 2.0e-5  # PROVISIONAL: 100 × lo medido en un Mac (1,8e-7). Medir en la CM5 con `python -m autonomia banco`
+periodo_vigilancia_s = 30.0
+margen_soc = 0.03
+consumo_plataforma_w = 1.2         # modelo de la CM5: plataforma + iMTQ
+calentador_medio_w = 0.3
+generacion_esperada_w = 3.5
+fraccion_desvio_generacion = 0.85
+ciclo_calentador_max = 0.85
+muestras_min_arco = 30
+soc_limite = 0.30
+temp_bateria_min_c = 5.0
+temp_bateria_max_c = 45.0
+resumen_llm = false                # frase opcional del LLM en el informe
+informe_max_bytes = 400
+
+[llm]                              # solo para el decisor "llm"
+modelo = "franciscobdl/Estigia2:latest"
 host = "http://localhost:11434"
-timeout_s = 120.0
-max_llamadas = 6
+timeout_s = 60.0
 temperatura = 0.2
-num_ctx = 8192
-pensar = false
-
-[fdir]
-soc_critico = 0.15
-temp_min = -5.0
-temp_max = 42.0
-error_max_deg = 30.0
-pasos_error_max = 30
-
-[guardian]
-soc_salida = 0.40
-permanencia_min_s = 1200.0
-soc_min_payload = 0.35
-soc_min_tx = 0.25
-temp_op_min = 0.0
-temp_op_max = 40.0
-max_actuaciones = 6

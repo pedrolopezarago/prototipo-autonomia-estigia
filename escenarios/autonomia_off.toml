@@ -1,0 +1,18 @@
+descripcion = "Tierra apaga la autonomía por telecomando en el primer pase. La CM5 deja de pedir y el OBC deja de atenderla; el chatbot sigue."
+duracion_s = 172800.0
+telecomandos = [ { t = 0.0, comando = "AUTONOMIA_MODO", valor = "OFF" } ]
+
+[config.eps]
+generacion_iluminado_w = 2.3
+carga_inicial = 0.55
+
+[config.autonomia]
+modo_inicial = "ACTIVA"
+generacion_esperada_w = 2.3
+
+[criterios]
+min_entradas_seguro = 1           # sin la autonomía activa, la comprobación de salud falla y entra en seguro
+max_cierres_aceptados = 0
+max_informes_entregados = 1
+min_pases_carga_util = 1
+max_cortes_subtension = 0

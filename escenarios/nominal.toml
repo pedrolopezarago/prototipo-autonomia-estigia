@@ -1,15 +1,12 @@
-nombre = "nominal"
-descripcion = "Tres órbitas sin fallos, tres objetivos y dos pases de estación."
-duracion_s = 16920.0
-
-objetivos = [
-  { nombre = "valencia", orbita = 0, inicio = 0.080, fin = 0.105 },
-  { nombre = "teide",    orbita = 0, inicio = 0.450, fin = 0.475 },
-  { nombre = "pirineo",  orbita = 1, inicio = 0.300, fin = 0.325 },
-]
+descripcion = "Dos días de pases sobre ETSIT sin fallos, autonomía en sombra (como empezaría en vuelo)."
+duracion_s = 172800.0
 
 [criterios]
-min_imagenes_descargadas = 3
-max_imagenes_borrosas = 0
-max_entradas_modo_seguro = 0
+max_entradas_seguro = 0
 max_cortes_subtension = 0
+max_tx_simultaneas = 0
+max_mensajes_perdidos_cierre = 0
+max_falsos_positivos_bordo = 0
+max_cierres_pedidos = 0
+min_informes_entregados = 8
+max_informes_incompletos = 0

@@ -1,6 +1,6 @@
 # Especificación · Autonomía a bordo de Estigia (rediseño)
 
-Estado: borrador acordado en entrevista, 27-11-2026. Sustituye al diseño actual del prototipo (CubeSat 3U genérico con cámara y ruedas de reacción) y a `docs/fase0.md`.
+Estado: borrador acordado en entrevista, 27-11-2026. **Implementado** (§14). Sustituye al diseño actual del prototipo (CubeSat 3U genérico con cámara y ruedas de reacción) y a `docs/fase0.md`.
 
 Fuente principal: TFM del PM del curso anterior, *A Project Management Plan for the Design, Integration, V&V of a 2U CubeSat* (UPV, 2026), en concreto §1.3 (descripción técnica y ConOps) y §3 (requisitos y criterios de aceptación). Fuente secundaria: repositorio `franciscobdl/EstigiaChatbot` (octubre de 2026).
 
@@ -246,3 +246,16 @@ No es objetivo de este curso preparar la prueba de 24 h sin intervención (DITL)
 5. Barrido de tráfico y de t1; primera versión del ICD para FSW.
 6. Despliegue en la CM5 del banco, medidas y sustitución de los valores provisionales.
 7. Estudio CM5 frente a Jetson. Las ejecuciones con LLM se hacen en la otra máquina.
+
+## 14. Estado de la implementación (27-11-2026)
+
+Hechos los pasos 1 a 5 del plan. El código anterior está en la etiqueta `v0-generico-3u`. Hay 11 escenarios y 52 tests, todos en verde. Los resultados están en el README.
+
+Hallazgos con los valores provisionales:
+- **Ventaja a bordo:** el LCL de 10 s en el hueco largo solo lo ve la CM5. Tierra recibe el 60 % de los bytes con la órbita del TFM y el 19 % con la heliosíncrona. Los eventos y los desvíos persistentes también los ve tierra, porque caben en el enlace: la ventaja está en los transitorios y en la resolución, no en todo.
+- **Energía:** con 2,3 W de generación, la petición de cierre evita 15,4 h en modo seguro a cambio de un 33 % menos de mensajes. Por debajo de unos 2,2 W el balance es negativo con el chatbot y la regla deja de usar la carga útil casi por completo.
+- **t1:** basta con 60 s; el arranque de la CM5 domina. Se ha propuesto como valor por defecto.
+- **Chatbot:** con 4 usuarios o más se pierden mensajes en el LOS, porque t2 = 30 s no cubre la cola. Hace falta que la admisión tenga en cuenta la cola. Es para el equipo del chatbot.
+- **Análisis:** 0,18 µs por muestra en un Mac. En la config se usa 100 veces ese valor hasta medirlo en la CM5 (paso 6).
+
+Pendiente: paso 6 (CM5 del banco con `python -m autonomia banco` y un medidor USB) y paso 7 (estudio CM5 frente a Jetson, en la otra máquina).

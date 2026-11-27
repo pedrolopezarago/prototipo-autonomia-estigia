@@ -1,17 +1,12 @@
-nombre = "panel_degradado"
-descripcion = "Un panel solar rinde al 60 % desde el inicio y la batería empieza al 50 %. Hay que elegir qué fotografiar sin agotar la batería."
-duracion_s = 22560.0
-carga_inicial = 0.5
+descripcion = "Una cara de paneles o su MPPT pasa a rendir el 60 % a las 5,5 h. La CM5 lo detecta como desvío respecto al modelo y corrige con ello su previsión de energía."
+duracion_s = 172800.0
+fallos = [ { tipo = "panel_degradado", t = 20000.0, valor = 0.6 } ]
 
-objetivos = [
-  { nombre = "valencia", orbita = 0, inicio = 0.080, fin = 0.105 },
-  { nombre = "teide",    orbita = 0, inicio = 0.450, fin = 0.475 },
-  { nombre = "pirineo",  orbita = 1, inicio = 0.300, fin = 0.325 },
-  { nombre = "ebro",     orbita = 3, inicio = 0.100, fin = 0.125 },
-]
-fallos = [ { t = 0.0, tipo = "panel_degradado", valor = 0.6 } ]
+[config.autonomia]
+modo_inicial = "ACTIVA"
 
 [criterios]
+min_detectados_bordo = 1
+max_entradas_seguro = 0
 max_cortes_subtension = 0
-max_entradas_modo_seguro = 0
-min_imagenes_descargadas = 1
+max_falsos_positivos_bordo = 0

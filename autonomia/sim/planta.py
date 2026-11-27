@@ -1,241 +1,131 @@
-"""Modelo simple del satélite: estado de los subsistemas y su evolución paso a paso.
+"""Planta física de Estigia: energía, térmico y fallos.
 
-Incluye la capa L1 (controladores deterministas que el LLM nunca toca directamente):
-control de actitud hacia el modo pedido, termostato del calentador y corte por subtensión.
-Los números son de orden de magnitud de un CubeSat 3U, no de Estigia: se ajustan cuando
-haya presupuestos reales de potencia y térmicos.
+- EPS (ISIS ICEPS2): batería 2S1P, paneles fijos en el cuerpo y canales del PDU con
+  LCL de rearme automático. El calentador de la batería es autónomo, con umbral de
+  15 ºC (TFM §1.3.2.4): ni el OBC ni la CM5 lo mandan.
+- Actitud (ISIS iMTQ): solo magnetopares, sin apuntamiento fino. La generación es una
+  media con variación lenta por el giro, no depende de ningún modo de apuntamiento.
+- Cargas: plataforma, iMTQ, transmisor TTC, calentador y carga útil (CM5 + LoRa),
+  cuya potencia la fija el modelo de la CM5 en cada paso.
+
+Los números están en config.toml ([eps], [termico]) y son PROVISIONALES.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+import random
+from dataclasses import dataclass
 
 from .orbita import Efemerides
 
-MODOS_ADCS = ("sun_pointing", "nadir", "target_pointing", "desaturacion")
-
-# Fracción de la potencia solar máxima según hacia dónde apunta el satélite
-FACTOR_SOLAR_MODO = {"sun_pointing": 1.0, "desaturacion": 0.7, "nadir": 0.45, "target_pointing": 0.5}
-MB_IMAGEN = 20.0
+TIPOS_FALLO = ("panel_degradado", "lcl_disparo", "seu_obc", "frio_extremo", "cm5_colgada")
 
 
 @dataclass
-class EPS:
-    capacidad_wh: float = 30.0
-    carga_wh: float = 21.0
-    potencia_solar_w: float = 18.0
-    factor_solar: float = 1.0      # <1 si un panel se degrada
-    corte_subtension: bool = False
-    balance_w: float = 0.0
+class Fallo:
+    tipo: str
+    t: float = 0.0
+    valor: float = 0.0
+    dur_s: float = 0.0
+    canal: str = "adcs"
+    pase: int | None = None        # alternativa a t: relativo al AOS del pase n (desde 0)
+    desde_aos_s: float = 0.0
+
+    def __post_init__(self):
+        if self.tipo not in TIPOS_FALLO:
+            raise ValueError(f"fallo desconocido: {self.tipo}")
+
+
+class Planta:
+    def __init__(self, ef: Efemerides, eps: dict, termico: dict, fallos: list[Fallo], dt: float,
+                 carga_inicial: float, semilla: int = 0):
+        self.ef, self.p, self.pt, self.dt = ef, eps, termico, dt
+        self.rng = random.Random(semilla)
+        self.fallos = sorted(fallos, key=lambda f: f.t)
+        self.capacidad_wh = eps["capacidad_wh"]
+        self.carga_wh = self.capacidad_wh * carga_inicial
+        self.temp_bat = termico["temp_inicial_c"]
+        self.calentador = False
+        self.factor_solar = 1.0
+        self.frio_c, self._fin_frio = 0.0, -1.0
+        self.lcl_adcs, self._rearme_adcs = True, -1.0
+        # estado que fijan el OBC y la CM5
+        self.ttc_tx = False
+        self.lora_tx = False
+        self.carga_util_w = 0.0
+        self.cm5_encendida = False
+        # salidas del paso
+        self.corte = False
+        self.p_gen = 0.0
+        self.p_carga = 0.0
+        self.luz = True
+        self.t = 0.0
 
     @property
     def soc(self) -> float:
         return self.carga_wh / self.capacidad_wh
 
-
-@dataclass
-class ADCS:
-    modo: str = "sun_pointing"
-    error_deg: float = 5.0
-    momento: float = 0.1           # momento de las ruedas, 1.0 = saturadas
-    ruedas_ok: bool = True
-
-
-@dataclass
-class Comms:
-    tx_on: bool = False
-    operativo: bool = True
-    recuperable: bool = True
-
-
-@dataclass
-class Imagen:
-    objetivo: str
-    t: float
-    buena: bool
-    mb_pendientes: float = MB_IMAGEN
-
-
-@dataclass
-class OBDH:
-    capacidad_mb: float = 512.0
-    cola: list[Imagen] = field(default_factory=list)  # pendientes de descargar
-    reinicios: int = 0
-
-    @property
-    def usado_mb(self) -> float:
-        return sum(i.mb_pendientes for i in self.cola)
-
-
-@dataclass
-class Termico:
-    temp_bateria: float = 15.0
-    consigna: float = 5.0
-    calentador_on: bool = False
-    calentador_ok: bool = True
-
-
-@dataclass
-class Payload:
-    on: bool = False
-    operativo: bool = True
-    recuperable: bool = True
-
-
-@dataclass
-class Satelite:
-    t: float = 0.0
-    eps: EPS = field(default_factory=EPS)
-    adcs: ADCS = field(default_factory=ADCS)
-    comms: Comms = field(default_factory=Comms)
-    obdh: OBDH = field(default_factory=OBDH)
-    termico: Termico = field(default_factory=Termico)
-    payload: Payload = field(default_factory=Payload)
-    modo_seguro: bool = False
-    t_entrada_modo_seguro: float = 0.0
-    imagenes: list[Imagen] = field(default_factory=list)       # todas las capturadas
-    descargadas: list[Imagen] = field(default_factory=list)
-    descargado_mb: float = 0.0
-
-
-@dataclass
-class Fallo:
-    t: float
-    tipo: str
-    valor: float = 0.0
-    recuperable: bool = True
-
-
-class Planta:
-    def __init__(self, ef: Efemerides, fallos: list[Fallo] | None = None, dt: float = 10.0,
-                 tasa_downlink_mb_s: float = 0.2, carga_inicial: float = 0.7):
-        self.ef = ef
-        self.dt = dt
-        self.tasa = tasa_downlink_mb_s
-        self.fallos = sorted(fallos or [], key=lambda f: f.t)
-        self.sat = Satelite()
-        self.sat.eps.carga_wh = self.sat.eps.capacidad_wh * carga_inicial
-        self._energia_extra_wh = 0.0
-
-    # --- consumo externo (el computador del operador) ---
-    def consumir(self, wh: float) -> None:
-        self._energia_extra_wh += wh
-
-    def cargas_w(self) -> float:
-        s = self.sat
-        w = 1.0 + 1.0 + 0.3 + 2.0  # OBC, ADCS, receptor, computador de IA en reposo
-        w += 0.5 if s.adcs.modo == "desaturacion" else 0.0
-        w += 5.0 if s.comms.tx_on else 0.0
-        w += 4.0 if s.payload.on else 0.0
-        w += 3.0 if s.termico.calentador_on else 0.0
-        return w
-
-    def _aplicar_fallos(self) -> list[str]:
-        eventos = []
-        while self.fallos and self.fallos[0].t <= self.sat.t:
+    def _aplicar_fallos(self, t: float) -> list[str]:
+        ev = []
+        while self.fallos and self.fallos[0].t <= t:
             f = self.fallos.pop(0)
-            s = self.sat
-            if f.tipo == "rueda_bloqueada":
-                s.adcs.ruedas_ok = False
-            elif f.tipo == "panel_degradado":
-                s.eps.factor_solar = f.valor
-            elif f.tipo == "bateria_degradada":
-                s.eps.capacidad_wh *= f.valor
-                s.eps.carga_wh = min(s.eps.carga_wh, s.eps.capacidad_wh)
-            elif f.tipo == "transmisor_caido":
-                s.comms.operativo, s.comms.recuperable, s.comms.tx_on = False, f.recuperable, False
-            elif f.tipo == "payload_colgado":
-                s.payload.operativo, s.payload.recuperable, s.payload.on = False, f.recuperable, False
-            elif f.tipo == "calentador_caido":
-                s.termico.calentador_ok = False
-            elif f.tipo == "seu_obc":
-                # Reinicio del OBC: arranca en modo seguro con todo lo no esencial apagado
-                s.obdh.reinicios += 1
-                self.entrar_modo_seguro()
-            else:
-                raise ValueError(f"fallo desconocido: {f.tipo}")
-            eventos.append(f"fallo:{f.tipo}")
-        return eventos
+            if f.tipo == "panel_degradado":
+                self.factor_solar = f.valor
+            elif f.tipo == "lcl_disparo":
+                self.lcl_adcs, self._rearme_adcs = False, t + (f.dur_s or self.p["lcl_rearme_s"])
+            elif f.tipo == "frio_extremo":
+                self.frio_c, self._fin_frio = f.valor, t + f.dur_s
+            ev.append(f"fallo:{f.tipo}")   # seu_obc y cm5_colgada los atienden OBC y CM5
+        return ev
 
-    def entrar_modo_seguro(self) -> None:
-        s = self.sat
-        if not s.modo_seguro:
-            s.t_entrada_modo_seguro = s.t
-        s.modo_seguro = True
-        s.adcs.modo = "sun_pointing"
-        s.payload.on = False
-        s.comms.tx_on = False
-        s.termico.consigna = 5.0
+    def paso(self, t: float) -> list[str]:
+        p, pt, dt = self.p, self.pt, self.dt
+        self.t = t
+        ev = self._aplicar_fallos(t)
+        if not self.lcl_adcs and t >= self._rearme_adcs:
+            self.lcl_adcs = True
+        if self.frio_c and t >= self._fin_frio:
+            self.frio_c = 0.0
 
-    def paso(self) -> list[str]:
-        s, dt, ef = self.sat, self.dt, self.ef
-        k = dt / 10.0  # las constantes están pensadas para pasos de 10 s
-        eventos = self._aplicar_fallos()
-        eclipse = ef.en_eclipse(s.t)
+        eclipse = self.ef.en_eclipse(t)
+        self.luz = not eclipse
+        giro = 1.0 + p["variacion_actitud"] * math.sin(2 * math.pi * t / p["periodo_giro_s"])
+        self.p_gen = 0.0 if eclipse else p["generacion_iluminado_w"] * self.factor_solar * giro
 
-        # ADCS (L1): converge hacia el error propio del modo pedido
-        a = s.adcs
-        if a.ruedas_ok and a.momento < 1.0:
-            objetivo = {"sun_pointing": 1.0, "nadir": 0.5, "target_pointing": 0.3, "desaturacion": 5.0}[a.modo]
+        # térmico: tendencia al objetivo de iluminación o eclipse; termostato autónomo con 1 ºC de histéresis
+        if not self.corte:
+            if self.temp_bat < pt["umbral_calentador_c"]:
+                self.calentador = True
+            elif self.temp_bat > pt["umbral_calentador_c"] + 1.0:
+                self.calentador = False
         else:
-            objetivo = 10.0 if a.modo in ("sun_pointing", "desaturacion") else 25.0  # solo magnetopares
-        a.error_deg += (objetivo - a.error_deg) * min(1.0, 0.3 * k)
-        a.momento += {"sun_pointing": 0.001, "nadir": 0.004, "target_pointing": 0.004,
-                      "desaturacion": -0.03}[a.modo] * k
-        a.momento = max(0.0, a.momento)
-        if a.ruedas_ok and a.momento >= 1.0:
-            a.error_deg = min(90.0, a.error_deg + 3.0 * k)
+            self.calentador = False
+        objetivo = (pt["objetivo_eclipse_c"] if eclipse else pt["objetivo_iluminado_c"]) + self.frio_c
+        dT = (objetivo - self.temp_bat) / pt["constante_s"]
+        dT += pt["calentamiento_c_s"] if self.calentador else 0.0
+        dT += pt["calentamiento_cm5_c_s"] if self.cm5_encendida else 0.0
+        self.temp_bat += dT * dt
 
-        # Térmico (L1): termostato con histéresis de 1 ºC
-        t_ = s.termico
-        if t_.calentador_ok and not s.eps.corte_subtension:
-            if t_.temp_bateria < t_.consigna:
-                t_.calentador_on = True
-            elif t_.temp_bateria > t_.consigna + 1.0:
-                t_.calentador_on = False
+        if self.corte:
+            cargas = 0.0
         else:
-            t_.calentador_on = False
-        dT = (-0.08 if eclipse else 0.05) + (0.12 if t_.calentador_on else 0.0)
-        dT += (0.02 if s.payload.on else 0.0) + (0.01 if s.comms.tx_on else 0.0)
-        dT -= 0.002 * (t_.temp_bateria - 10.0)
-        t_.temp_bateria += dT * k
+            cargas = p["plataforma_base_w"] + (p["adcs_w"] if self.lcl_adcs else 0.0)
+            cargas += p["ttc_tx_w"] if self.ttc_tx else 0.0
+            cargas += p["calentador_w"] if self.calentador else 0.0
+            cargas += self.carga_util_w
+        self.p_carga = cargas
+        self.carga_wh = max(0.0, min(self.capacidad_wh, self.carga_wh + (self.p_gen - cargas) * dt / 3600))
 
-        # EPS
-        e = s.eps
-        gen = 0.0 if eclipse else e.potencia_solar_w * e.factor_solar * FACTOR_SOLAR_MODO[a.modo]
-        if a.error_deg > 20:
-            gen *= 0.5
-        e.balance_w = gen - self.cargas_w()
-        e.carga_wh += e.balance_w * dt / 3600.0 - self._energia_extra_wh
-        self._energia_extra_wh = 0.0
-        e.carga_wh = max(0.0, min(e.capacidad_wh, e.carga_wh))
-        if not e.corte_subtension and e.soc < 0.05:
-            e.corte_subtension = True
-            s.payload.on = s.comms.tx_on = False
-            eventos.append("corte_subtension")
-        elif e.corte_subtension and e.soc > 0.20:
-            e.corte_subtension = False
-            eventos.append("fin_corte_subtension")
+        if not self.corte and self.soc < self._corte_soc:
+            self.corte = True
+            ev.append("corte_subtension")
+        elif self.corte and self.soc > 0.20:
+            self.corte = False
+            ev.append("fin_corte_subtension")
+        return ev
 
-        # Comunicaciones: descarga FIFO durante el pase
-        c = s.comms
-        if c.tx_on and c.operativo and ef.pase_activo(s.t) and a.error_deg < 30:
-            presupuesto = self.tasa * dt
-            while presupuesto > 0 and s.obdh.cola:
-                img = s.obdh.cola[0]
-                bajado = min(presupuesto, img.mb_pendientes)
-                img.mb_pendientes -= bajado
-                presupuesto -= bajado
-                s.descargado_mb += bajado
-                if img.mb_pendientes <= 1e-9:
-                    s.descargadas.append(s.obdh.cola.pop(0))
-                    eventos.append(f"imagen_descargada:{img.objetivo}")
+    _corte_soc = 0.05
 
-        s.t += dt
-        return eventos
-
-    def capturar(self, objetivo: str) -> Imagen:
-        s = self.sat
-        img = Imagen(objetivo, s.t, buena=s.adcs.error_deg <= 2.0)
-        s.imagenes.append(img)
-        s.obdh.cola.append(img)
-        return img
+    def medir(self, valor: float) -> float:
+        """Medida con ruido relativo de los sensores de housekeeping."""
+        return valor * (1.0 + self.rng.gauss(0.0, self.p["ruido_medida"]))

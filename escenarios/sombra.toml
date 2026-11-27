@@ -1,0 +1,16 @@
+descripcion = "Las condiciones de bateria_justa con la autonomía en sombra: pide cerrar, el OBC lo ignora y lo deja registrado."
+duracion_s = 172800.0
+
+[config.eps]
+generacion_iluminado_w = 2.3
+carga_inicial = 0.55
+
+[config.autonomia]
+modo_inicial = "SOMBRA"
+generacion_esperada_w = 2.3
+
+[criterios]
+min_entradas_seguro = 1           # sin la autonomía activa, la comprobación de salud falla y entra en seguro
+min_peticiones_sombra = 1
+max_cierres_aceptados = 0
+max_cortes_subtension = 0

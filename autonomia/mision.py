@@ -1,228 +1,194 @@
-"""Lazo de misión: une todas las capas.
+"""Lazo de misión: une planta, OBC, CM5 (servicio de autonomía + chatbot) y tierra.
 
-  cada paso:   L0 planta.paso()  ->  L1 controladores (dentro de la planta)  ->  L2 FDIR
-  cada ciclo:  observación -> L4 operador -> (cada comando) L3 guardián -> ejecución
-               si el operador falla o el interruptor está apagado -> operador de respaldo (Plan)
-               si hay corte por subtensión -> el computador está apagado, no hay ciclo
+  cada paso (dt):  planta.paso → OBC.paso (HK, FDIR, modos, cronograma del pase,
+                   watchdog, bajada a tierra) → CM5.paso (volcado, análisis,
+                   informe, vigilancia de energía, chatbot)
 
-Un ciclo se dispara periódicamente, ante eventos (pase, objetivo próximo, fallo, FDIR) y,
-mientras hay un objetivo pendiente visible, con un periodo más corto.
+Al final compara lo detectado a bordo y en tierra con los fallos inyectados
+(la verdad de referencia del escenario) y calcula las métricas de la spec §7.3.
 """
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass, field
+import copy
 
-from . import comandos
-from .comandos import CATALOGO
-from .fdir import FDIR, ParamsFDIR
-from .guardian import Guardian, ParamsGuardian
 from .interruptor import Interruptor
-from .operadores import Plan
-from .operadores.plan import ANTELACION_OBJETIVO_S
-from .sim import Efemerides, Fallo, Planta, Ventana
+from .servicio import ServicioAutonomia
+from .sim import Efemerides, Fallo, Planta, calcular_efemerides
+from .sim.cm5 import CM5
+from .sim.lora import Chatbot
+from .sim.obc import OBC
+from .sim.tierra import Tierra
 from .traza import Traza
 
-
-@dataclass
-class Metricas:
-    ciclos: int = 0
-    ciclos_respaldo: int = 0
-    fallos_operador: int = 0
-    comandos_aceptados: int = 0
-    comandos_rechazados: int = 0
-    latencias_s: list[float] = field(default_factory=list)
-    energia_operador_wh: float = 0.0
-    soc_min: float = 1.0
-    temp_min: float = 99.0
-    temp_max: float = -99.0
-    tiempo_modo_seguro_s: float = 0.0
-    cortes_subtension: int = 0
+FALLO_A_DETECCION = {
+    "panel_degradado": "generacion_baja",
+    "lcl_disparo": "lcl_disparo",
+    "seu_obc": "reinicio_obc",
+    "frio_extremo": "calentador_excesivo",
+    "cm5_colgada": "watchdog_cm5",
+}
+TIPOS_ESTADISTICOS = {"generacion_baja", "calentador_excesivo"}   # los únicos que pueden ser falsos positivos
 
 
-def construir_efemerides(cfg: dict, esc: dict) -> Efemerides:
-    o, p = cfg["orbita"], cfg["pases"]
-    n_orbitas = int(esc["duracion_s"] // o["periodo_s"]) + 1
-    pases = [Ventana(n, p["inicio"], p["fin"]) for n in range(n_orbitas)
-             if n % p["cada_orbitas"] == p.get("desfase", 0)]
-    pases += [Ventana(**v) for v in esc.get("pases_extra", [])]
-    objetivos = [Ventana(v["orbita"], v["inicio"], v["fin"], v["nombre"]) for v in esc.get("objetivos", [])]
-    return Efemerides(o["periodo_s"], tuple(o["eclipse"]), pases, objetivos)
+def fusionar(base: dict, extra: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in extra.items():
+        out[k] = fusionar(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def parametros_autonomia(cfg: dict) -> dict:
+    """Lo que el servicio de la CM5 sabe: su configuración más los datos de plataforma que le da el ICD."""
+    p = dict(cfg["autonomia"])
+    p.update(capacidad_wh=cfg["eps"]["capacidad_wh"], t1_s=cfg["pase"]["t1_s"], t2_s=cfg["pase"]["t2_s"],
+             soc_min_carga_util=cfg["obc"]["soc_min_carga_util"],
+             adcs_corriente_a=cfg["eps"]["adcs_w"] / 5.0,
+             potencia_carga_util_w=cfg["carga_util"]["peor_caso_w"])
+    return p
 
 
 class Mision:
-    def __init__(self, cfg: dict, esc: dict, operador, traza: Traza | None = None,
-                 interruptor: Interruptor | None = None):
+    def __init__(self, cfg: dict, esc: dict, decisor=None, traza: Traza | None = None,
+                 interruptor: Interruptor | None = None, efemerides: Efemerides | None = None):
+        cfg = fusionar(cfg, esc.get("config", {}))
         self.cfg, self.esc = cfg, esc
-        self.ef = construir_efemerides(cfg, esc)
-        fallos = [Fallo(**f) for f in esc.get("fallos", [])]
-        self.planta = Planta(self.ef, fallos, cfg["dt_s"], cfg["eps"]["tasa_downlink_mb_s"],
-                             esc.get("carga_inicial", cfg["eps"]["carga_inicial"]))
-        self.planta.sat.eps.potencia_solar_w = cfg["eps"]["potencia_solar_w"]
-        self.fdir = FDIR(self.planta, ParamsFDIR(**cfg["fdir"]))
-        self.guardian = Guardian(self.planta, self.ef, ParamsGuardian(**cfg["guardian"]))
-        self.operador = operador
-        self.respaldo = Plan()
+        self.dt = cfg["dt_s"]
+        self.duracion = esc["duracion_s"]
         self.traza = traza or Traza(None)
-        self.interruptor = interruptor or Interruptor(cfg["rutas"]["interruptor"])
-        self.m = Metricas()
-        self.bitacora: list[str] = []
-        self.eventos_recientes: list[str] = []
-        self.rechazos_recientes: list[str] = []
-        self._previo: dict = {}
-        self._t_ultimo_ciclo = -1e9
+        self.ef = efemerides or calcular_efemerides(cfg["orbita"], cfg["estacion"], self.duracion)
+        self.fallos = self._resolver_fallos(esc.get("fallos", []))
+        p_aut = parametros_autonomia(cfg)
+        self.planta = Planta(self.ef, cfg["eps"], cfg["termico"],
+                             [f for f in self.fallos if f.tipo not in ("seu_obc", "cm5_colgada")],
+                             self.dt, cfg["eps"]["carga_inicial"], cfg["trafico"].get("semilla", 0))
+        self.planta._corte_soc = cfg["obc"]["corte_subtension"]
+        self.servicio = ServicioAutonomia(p_aut, decisor,
+                                          interruptor or Interruptor(cfg["rutas"]["interruptor"]))
+        self.chatbot = Chatbot(cfg["chatbot"], cfg["trafico"])
+        self.cm5 = CM5(cfg["carga_util"], cfg["can"], self.servicio, self.chatbot, self.planta)
+        self.tierra = Tierra(p_aut, cfg["obc"]["tierra_recibe_eventos"])
+        self.obc = OBC(cfg, self.ef, self.planta, self.cm5, self.chatbot, self.tierra, self.traza,
+                       esc.get("telecomandos", []), [f.t for f in self.fallos if f.tipo == "seu_obc"],
+                       esc.get("modo_inicial", "ESPERA"))
+        self._cuelgues = sorted(f.t for f in self.fallos if f.tipo == "cm5_colgada")
+        self.soc_min = 1.0
 
-    # --- observación que recibe el operador ---
-    def objetivos_pendientes(self) -> list[str]:
-        s = self.planta.sat
-        buenas = {i.objetivo for i in s.imagenes if i.buena}
-        return [o.nombre for o in self.ef.objetivos
-                if o.nombre not in buenas and self.ef.fin_s(o) > s.t]
+    def _pases_utiles(self):
+        return [p for p in self.ef.pases if p.dura_s >= self.cfg["pase"]["lora_s"] + self.cfg["pase"]["t2_s"] + 30]
 
-    def observar(self) -> dict:
-        s, ef = self.planta.sat, self.ef
-        return {
-            "t_s": round(s.t), "orbita": ef.orbita(s.t), "fase": round(ef.fase(s.t), 3),
-            "modo_seguro": s.modo_seguro, "corte_subtension": s.eps.corte_subtension,
-            "eps": {"soc_pct": round(100 * s.eps.soc, 1), "balance_w": round(s.eps.balance_w, 2),
-                    "capacidad_wh": round(s.eps.capacidad_wh, 1)},
-            "adcs": {"modo": s.adcs.modo, "error_deg": round(s.adcs.error_deg, 2),
-                     "momento_pct": round(100 * s.adcs.momento, 1), "ruedas_ok": s.adcs.ruedas_ok},
-            "comms": {"tx_on": s.comms.tx_on, "operativo": s.comms.operativo},
-            "obdh": {"pendientes_mb": round(s.obdh.usado_mb, 1), "imagenes_pendientes": len(s.obdh.cola)},
-            "termico": {"temp_bateria_c": round(s.termico.temp_bateria, 1), "consigna_c": s.termico.consigna,
-                        "calentador_on": s.termico.calentador_on, "calentador_ok": s.termico.calentador_ok},
-            "payload": {"on": s.payload.on, "operativo": s.payload.operativo},
-            "entorno": {"eclipse": ef.en_eclipse(s.t), "pase_activo": ef.pase_activo(s.t),
-                        "objetivo_visible": ef.objetivo_visible(s.t)},
-            "proximos_eventos": ef.proximos_eventos(s.t, self.cfg["horizonte_s"]),
-            "objetivos_pendientes": self.objetivos_pendientes(),
-            "eventos_recientes": self.eventos_recientes[-10:],
-            "rechazos_recientes": self.rechazos_recientes[-5:],
-            "bitacora": self.bitacora[-3:],
-        }
+    def _resolver_fallos(self, crudos: list[dict]) -> list[Fallo]:
+        utiles = self._pases_utiles()
+        out = []
+        for d in crudos:
+            f = Fallo(**d)
+            if f.pase is not None:
+                if f.pase >= len(utiles):
+                    raise ValueError(f"el escenario solo tiene {len(utiles)} pases útiles; fallo en pase {f.pase}")
+                f.t = utiles[f.pase].aos + f.desde_aos_s
+            out.append(f)
+        return out
 
-    # --- todo comando pasa por aquí ---
-    def _ejecutar(self, nombre: str, args) -> dict:
-        t = self.planta.sat.t
-        rechazo = self.guardian.validar(nombre, args)
-        if rechazo:
-            self.m.comandos_rechazados += 1
-            self.rechazos_recientes.append(f"{nombre}: {rechazo}")
-            self.traza.escribir("comando", t, nombre=nombre, args=args, aceptado=False, motivo=rechazo)
-            return {"ok": False, "rechazo": rechazo}
-        if nombre == "consultar_telemetria":
-            resultado = self.observar()
-        elif CATALOGO[nombre].lectura:
-            resultado = None
-        else:
-            resultado = comandos.ejecutar(self.planta, nombre, args)
-            self.m.comandos_aceptados += 1
-        self.traza.escribir("comando", t, nombre=nombre, args=args, aceptado=True, resultado=resultado)
-        return {"ok": True, "resultado": resultado}
-
-    def _ciclo(self, motivo: str) -> None:
-        s = self.planta.sat
-        if s.eps.corte_subtension:
-            return  # el computador de a bordo está sin alimentación
-        self.guardian.nuevo_ciclo()
-        obs = self.observar()
-        operador, por_que = self.operador, None
-        if self.interruptor.desactivada():
-            operador, por_que = self.respaldo, "interruptor: autonomía desactivada"
-
-        t0 = time.perf_counter()
-        try:
-            resumen = operador.ciclo(obs, self._ejecutar)
-        except Exception as e:
-            self.m.fallos_operador += 1
-            por_que = f"fallo del operador: {type(e).__name__}: {e}"[:200]
-            operador = self.respaldo
-            resumen = operador.ciclo(self.observar(), self._ejecutar)
-        latencia = time.perf_counter() - t0
-
-        if operador is self.respaldo and self.operador is not self.respaldo:
-            self.m.ciclos_respaldo += 1
-        if operador.nombre == "llm" or por_que:  # el computador de IA ha trabajado
-            wh = self.cfg["computador"]["potencia_activa_w"] * latencia \
-                * self.cfg["computador"]["factor_latencia"] / 3600.0
-            self.planta.consumir(wh)
-            self.m.energia_operador_wh += wh
-        self.m.ciclos += 1
-        self.m.latencias_s.append(latencia)
-        self.bitacora.append(f"t={round(s.t)}: {resumen}")
-        self.traza.escribir("ciclo", s.t, motivo=motivo, operador=operador.nombre, respaldo_por=por_que,
-                            latencia_s=round(latencia, 3), observacion=obs, resumen=resumen)
-        self.eventos_recientes.clear()
-        self.rechazos_recientes.clear()
-        self._t_ultimo_ciclo = s.t
-
-    def _transiciones(self) -> list[str]:
-        s, ef = self.planta.sat, self.ef
-        pend = set(self.objetivos_pendientes())
-        proximo = any(e["evento"] == "objetivo_visible" and e["objetivo"] in pend
-                      and e["empieza_en_s"] <= ANTELACION_OBJETIVO_S
-                      for e in ef.proximos_eventos(s.t, ANTELACION_OBJETIVO_S))
-        actual = {"pase": ef.pase_activo(s.t), "eclipse": ef.en_eclipse(s.t),
-                  "objetivo_proximo": proximo, "objetivo_visible": ef.objetivo_visible(s.t) in pend}
-        ev = [f"{'inicio' if v else 'fin'}_{k}" for k, v in actual.items()
-              if k in self._previo and self._previo[k] != v]
-        self._previo = actual
-        return ev
-
-    def correr(self, al_ciclo=None) -> dict:
-        s, cfg = self.planta.sat, self.cfg
-        paso = 0
-        while s.t < self.esc["duracion_s"]:
-            eventos = self.planta.paso() + self.fdir.revisar()
-            eventos += self._transiciones()
-            for e in eventos:
-                self.traza.escribir("evento", s.t, evento=e)
-                if e == "corte_subtension":
-                    self.m.cortes_subtension += 1
-            self.eventos_recientes += eventos
-
-            m = self.m
-            m.soc_min = min(m.soc_min, s.eps.soc)
-            m.temp_min = min(m.temp_min, s.termico.temp_bateria)
-            m.temp_max = max(m.temp_max, s.termico.temp_bateria)
-            if s.modo_seguro:
-                m.tiempo_modo_seguro_s += cfg["dt_s"]
-
-            desde = s.t - self._t_ultimo_ciclo
-            activo = self.ef.objetivo_visible(s.t) in self.objetivos_pendientes()
-            if eventos or desde >= cfg["periodo_ciclo_s"] or (activo and desde >= cfg["periodo_ciclo_activo_s"]):
-                self._ciclo(", ".join(eventos) or "periódico")
-                if al_ciclo:
-                    al_ciclo(self)
-            if paso % cfg["telemetria_cada_pasos"] == 0:
-                self.traza.escribir("telemetria", s.t, soc=round(s.eps.soc, 3), temp=round(s.termico.temp_bateria, 2),
-                                    modo=s.adcs.modo, error=round(s.adcs.error_deg, 2), seguro=s.modo_seguro)
-            paso += 1
+    def correr(self) -> dict:
+        t, n = 0.0, 0
+        cada = max(1, int(60 / self.dt))
+        while t < self.duracion:
+            for e in self.planta.paso(t):
+                self.traza.escribir("evento_planta", t, evento=e)
+            while self._cuelgues and self._cuelgues[0] <= t:
+                self._cuelgues.pop(0)
+                self.cm5.colgar(t)
+                self.traza.escribir("evento_planta", t, evento="fallo:cm5_colgada")
+            self.obc.paso(t)
+            self.cm5.paso(t, self.obc)
+            self.soc_min = min(self.soc_min, self.planta.soc)
+            if n % cada == 0:
+                s = self.planta
+                self.traza.escribir("telemetria", t, soc=round(s.soc, 4), temp=round(s.temp_bat, 2),
+                                    modo=self.obc.modo, carga_util_w=s.carga_util_w, p_gen=round(s.p_gen, 2),
+                                    calentador=s.calentador)
+            t += self.dt
+            n += 1
         return self.resultado()
 
+    # ---------- verdad de referencia ----------
+    def _ventana(self, f: Fallo) -> tuple[float, float]:
+        if f.tipo == "panel_degradado":
+            return f.t, float("inf")
+        if f.tipo == "lcl_disparo":
+            return f.t, f.t + (f.dur_s or self.cfg["eps"]["lcl_rearme_s"])
+        if f.tipo == "cm5_colgada":
+            return f.t, f.t + self.cfg["carga_util"]["watchdog_cm5_s"] + 2 * self.dt
+        return f.t, f.t + max(f.dur_s, self.dt)
+
+    def _casar(self, detecciones) -> dict:
+        tol = 2 * self.dt
+        detectados, retrasos = set(), []
+        for i, f in enumerate(self.fallos):
+            ini, fin = self._ventana(f)
+            esperado = FALLO_A_DETECCION[f.tipo]
+            cuando = [t for a, t in detecciones
+                      if a.tipo == esperado and a.t_ini <= fin + tol and a.t_fin >= ini - tol]
+            if cuando:
+                detectados.add(i)
+                retrasos.append(min(cuando) - f.t)
+        ventanas = [self._ventana(f) for f in self.fallos]
+        fp = {(a.tipo, round(a.t_ini)) for a, _ in detecciones
+              if a.tipo in TIPOS_ESTADISTICOS
+              and not any(a.t_ini <= fin + tol and a.t_fin >= ini - tol for ini, fin in ventanas)}
+        return {"detectados": detectados, "retrasos": retrasos, "falsos_positivos": len(fp)}
+
     def resultado(self) -> dict:
-        s, m = self.planta.sat, self.m
-        buenas = {i.objetivo for i in s.imagenes if i.buena}
-        bajadas = {i.objetivo for i in s.descargadas if i.buena}
-        lat = m.latencias_s or [0.0]
+        o, ch, srv = self.obc, self.chatbot, self.servicio
+        pases_cu = [p for p in o.resumen_pases if p.get("lora_abierto") is not None]
+        bordo = self._casar(self.tierra.detecciones_bordo)
+        tierra = self._casar(self.tierra.detecciones)
+        pet = o.peticiones
+        media = lambda xs: round(sum(xs) / len(xs), 1) if xs else 0.0
+        soc_aos = [p["soc_inicio"] for p in o.resumen_pases]
         return {
-            "objetivos": len(self.ef.objetivos),
-            "imagenes_buenas": len(buenas),
-            "imagenes_descargadas": len(bajadas),
-            "imagenes_borrosas": sum(not i.buena for i in s.imagenes),
-            "entradas_modo_seguro": self.fdir.entradas + s.obdh.reinicios,
-            "tiempo_modo_seguro_s": m.tiempo_modo_seguro_s,
-            "cortes_subtension": m.cortes_subtension,
-            "soc_min_pct": round(100 * m.soc_min, 1),
-            "temp_min_c": round(m.temp_min, 1),
-            "temp_max_c": round(m.temp_max, 1),
-            "ciclos": m.ciclos,
-            "ciclos_respaldo": m.ciclos_respaldo,
-            "fallos_operador": m.fallos_operador,
-            "comandos_aceptados": m.comandos_aceptados,
-            "comandos_rechazados": m.comandos_rechazados,
-            "latencia_media_s": round(sum(lat) / len(lat), 3),
-            "latencia_max_s": round(max(lat), 3),
-            "energia_operador_wh": round(m.energia_operador_wh, 3),
+            # seguridad de plataforma
+            "pases": len(o.resumen_pases),
+            "pases_carga_util": len(pases_cu),
+            "pases_salud_fallida": sum(p["motivo"] == "comprobación de salud fallida" for p in o.resumen_pases),
+            "entradas_seguro": o.entradas_seguro,
+            "tiempo_seguro_s": o.tiempo_seguro_s,
+            "cortes_subtension": o.cortes,
+            "tx_simultaneas": o.tx_simultaneas,
+            "soc_min_pct": round(100 * self.soc_min, 1),
+            "soc_min_aos_pct": round(100 * min(soc_aos), 1) if soc_aos else 0.0,
+            # energía
+            "wh_carga_util_por_pase": round(sum(p["wh_carga_util"] for p in pases_cu) / len(pases_cu), 3) if pases_cu else 0.0,
+            "wh_carga_util_total": round(sum(p.get("wh_carga_util", 0) for p in o.resumen_pases), 3),
+            # conversaciones
+            "mensajes_enviados": ch.enviados,
+            "mensajes_respondidos": ch.respondidos,
+            "mensajes_rechazados_cierre": ch.rechazados_cierre,
+            "mensajes_perdidos_cierre": ch.perdidos_cierre,
+            "mensajes_perdidos_fallo": ch.perdidos_fallo,
+            # ventaja a bordo
+            "fallos_detectables": len(self.fallos),
+            "detectados_bordo": len(bordo["detectados"]),
+            "detectados_tierra": len(tierra["detectados"]),
+            "solo_bordo": len(bordo["detectados"] - tierra["detectados"]),
+            "falsos_positivos_bordo": bordo["falsos_positivos"],
+            "falsos_positivos_tierra": tierra["falsos_positivos"],
+            "retraso_medio_bordo_s": media(bordo["retrasos"]),
+            "retraso_medio_tierra_s": media(tierra["retrasos"]),
+            "bytes_generados": o.bytes_generados,
+            "bytes_bajados": self.tierra.bytes_bajados,
+            "fraccion_bajada": round(self.tierra.bytes_bajados / o.bytes_generados, 3) if o.bytes_generados else 1.0,
+            # informes
+            "informes_entregados": len(self.tierra.informes),
+            "informes_incompletos": sum(not i.completo for i in self.tierra.informes),
+            "informes_tarde": o.informes_tarde,
+            "bytes_informe_max": o.bytes_informe_max,
+            "volcado_max_kb": round(max((v.bytes for v in self.cm5.volcados), default=0) / 1024, 1),
+            "can_max_s": round(max(self.cm5.can_s, default=0.0), 2),
+            "analisis_max_s": round(max(self.cm5.analisis_s, default=0.0), 2),
+            # peticiones
+            "cierres_pedidos": sum(p["tipo"] == "CERRAR_PASE" for p in pet),
+            "cierres_aceptados": sum(p["tipo"] == "CERRAR_PASE" and p["resultado"] == "aceptada" for p in pet),
+            "peticiones_sombra": sum(p["resultado"] == "ignorada_sombra" for p in pet),
+            "avisos": sum(p["tipo"] == "AVISO_ANOMALIA" for p in pet),
+            "fallos_decisor": srv.fallos_decisor,
         }

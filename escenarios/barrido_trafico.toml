@@ -1,0 +1,10 @@
+descripcion = "32 usuarios LoRa (el máximo de la pasarela). Busca dónde se satura el pase y si t2 basta para no perder mensajes."
+duracion_s = 86400.0
+
+[config.trafico]
+usuarios = 32
+
+[criterios]
+max_entradas_seguro = 0
+max_cortes_subtension = 0
+max_tx_simultaneas = 0

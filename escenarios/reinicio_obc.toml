@@ -1,0 +1,9 @@
+descripcion = "Un SEU reinicia el OBC 2000 s antes de un pase: arranca en modo seguro, ese pase es solo TTC y tierra lo saca del modo seguro. El evento aparece en el siguiente informe de a bordo."
+duracion_s = 172800.0
+fallos = [ { tipo = "seu_obc", pase = 1, desde_aos_s = -2000.0 } ]
+
+[criterios]
+min_detectados_bordo = 1
+max_entradas_seguro = 1
+max_cortes_subtension = 0
+max_tx_simultaneas = 0
