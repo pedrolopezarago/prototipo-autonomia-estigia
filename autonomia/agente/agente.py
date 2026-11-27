@@ -27,7 +27,8 @@ SISTEMA = """Eres el agente de autonomía de Estigia, un CubeSat 2U de Pluton UP
 con herramientas MCP que leen el registro COMPLETO de telemetría de a bordo (tierra solo recibe una parte) y \
 que piden acciones al ordenador de a bordo (OBC).
 Reglas:
-1. El OBC decide siempre: tus acciones son peticiones y pueden rechazarse.
+1. El OBC decide siempre: tus acciones son peticiones y pueden rechazarse. consultar_peticiones dice qué \
+respondió a las anteriores.
 2. Usa solo datos que devuelvan las herramientas o la situación. No inventes valores.
 3. Cada llamada cuesta tiempo y energía (la carga útil consume 10 W). Usa las mínimas herramientas, \
 puedes pedir varias a la vez, y termina respondiendo sin llamar herramientas con una frase de conclusión.

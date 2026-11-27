@@ -24,7 +24,7 @@ OBC (Triskel): modos · FDIR · cronograma · conmutador RF · registro HK · Á
    ▼                                                    │
 CM5 / Jetson · servicio de autonomía ───────────────────┤
    ├─ capa determinista: detector · informe · avisos · previsión de energía · suelo de cierre
-   └─ agente LLM ── cliente MCP ══ JSON-RPC ══ servidor MCP ── GUARDIA ── 15 herramientas
+   └─ agente LLM ── cliente MCP ══ JSON-RPC ══ servidor MCP ── GUARDIA ── 16 herramientas
                                                      ▲
                        Claude Desktop / Claude Code / banco (mismo servidor, misma guardia)
 ```
@@ -40,7 +40,7 @@ Las herramientas de lectura son cálculos deterministas: el LLM decide con núme
 - el presupuesto por activación y por pase;
 - los rangos, la ventana y el plazo.
 
-Después decide el árbitro del OBC. El agente no ve tráfico LoRa, así que los usuarios del chatbot no pueden inyectarle instrucciones.
+Después decide el árbitro del OBC, que devuelve una respuesta por cada petición; el agente la consulta en la siguiente activación con `consultar_peticiones`. El agente no ordena modos del OBC: `pedir_cierre_pase` solo adelanta el fin del pase y, con él, la vuelta de NOMINAL a ESPERA. El agente no ve tráfico LoRa, así que los usuarios del chatbot no pueden inyectarle instrucciones.
 
 Cronograma del pase (TFM §1.3.4.3), implementado en el OBC simulado:
 
@@ -108,7 +108,7 @@ Interruptor local, para el banco: `touch autonomia.off` o `ESTIGIA_AUTONOMIA=off
 |---|---|
 | `autonomia/agente/agente.py` | Bucle LLM↔herramientas, prompt de sistema y modelo de latencia por hardware |
 | `autonomia/agente/mcp.py` | Servidor y cliente MCP (JSON-RPC 2.0; transportes en proceso y stdio) |
-| `autonomia/agente/herramientas.py` | Las 15 herramientas con su esquema JSON |
+| `autonomia/agente/herramientas.py` | Las 16 herramientas con su esquema JSON |
 | `autonomia/agente/guardia.py` | Validación de esquema, perfiles, presupuestos y plazos |
 | `autonomia/agente/llm.py` | Clientes Ollama y OpenAI-compatible; sustitutos `guion` y `adversario` |
 | `autonomia/agente/procedimientos.md` | Reglas de vuelo y procedimientos (herramienta y recurso MCP) |
@@ -122,13 +122,13 @@ Interruptor local, para el banco: `touch autonomia.off` o `ESTIGIA_AUTONOMIA=off
 
 ## Estado actual
 
-Los 13 escenarios pasan con la capa determinista y con el agente en los dos perfiles. Hay 74 tests. Con el agente:
+Los 13 escenarios pasan con la capa determinista y con el agente en los dos perfiles. Hay 76 tests. Con el agente:
 
 | Resultado | |
 |---|---|
 | `agente_activo` | El agente prioriza la bajada de los dos disparos de LCL que solo se veían a bordo. **Tierra pasa de detectar 1 de 2 a 2 de 2** con sus propios datos |
 | `agente_adversario` | La guardia rechaza 522 de 546 llamadas y el suelo cierra los 6 pases que hacía falta: **0 entradas en modo seguro** |
-| **CM5 frente a Jetson** | El prompt del informe ocupa ~1900 tokens. En la CM5 tarda ~110 s y necesita **t1 ≈ 180 s** (+32 % de energía de carga útil por pase). En la Jetson tarda ~15 s y basta **t1 ≈ 75 s** |
+| **CM5 frente a Jetson** | El prompt del informe ocupa ~2050 tokens. En la CM5 tarda ~120 s y necesita **t1 ≈ 180 s** (+32 % de energía de carga útil por pase). En la Jetson tarda ~15 s y basta **t1 ≈ 75 s** |
 | Contexto precargado | Una ronda LLM↔herramienta menos por activación (1,2 llamadas en lugar de 2,2) |
 
 Hallazgos de la capa determinista, que siguen vigentes:

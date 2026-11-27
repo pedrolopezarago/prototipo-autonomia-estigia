@@ -32,15 +32,15 @@ CM5 / Jetson ──────────────────────�
 - **Guardia** en el servidor, no en el agente. Da igual qué cliente se conecte (el agente de a bordo, Claude Desktop en el banco, un script): todo pasa por ella.
 - **El agente no ve tráfico LoRa.** Los usuarios del chatbot no pueden inyectarle instrucciones: solo ve telemetría numérica, eventos codificados y sus propias notas.
 
-## 3. Herramientas (15)
+## 3. Herramientas (16)
 
-Lectura: `estado_satelite`, `listar_anomalias` (registro completo), `leer_telemetria` (canal, ventana, diezmado), `listar_eventos`, `prever_energia` (con cierre hipotético), `proximos_pases`, `consultar_procedimiento`, `leer_bitacora`.
+Lectura: `estado_satelite`, `listar_anomalias` (registro completo), `leer_telemetria` (canal, ventana, diezmado), `listar_eventos`, `prever_energia` (con cierre hipotético), `proximos_pases`, `consultar_procedimiento`, `leer_bitacora`, `consultar_peticiones` (qué respondió el OBC a cada petición, de cualquier origen).
 
 Acción:
 
 | Herramienta | Efecto | Límite |
 |---|---|---|
-| `pedir_cierre_pase` | CERRAR_PASE al OBC | 1/pase, solo en vigilancia |
+| `pedir_cierre_pase` | CERRAR_PASE al OBC: adelanta el fin del pase (con LoRa abierto, fin de admisión y cierre en t2; antes de LoRa, el OBC apaga la carga útil y el pase queda solo TTC) | 1/pase, solo en vigilancia |
 | `enviar_aviso` | AVISO_ANOMALIA | 3/pase |
 | `priorizar_bajada` | **Nueva petición del ICD**: el OBC baja esa ventana a resolución completa antes que el HK diezmado | 1/pase, ≤ 1800 s, dentro del registro |
 | `escribir_resumen` | Frase en el INFORME_AOS | ≤ 160 B, antes del cierre del informe |
@@ -48,7 +48,7 @@ Acción:
 | `ajustar_parametro` | Cambia `margen_soc`, `periodo_vigilancia_s` o `banda_disparo_soc` | Rango en `[agente.ajustables]`, solo ACTIVA, 2/pase |
 | `anotar_bitacora` | Memoria entre pases (20 notas) | 3/pase |
 
-Perfiles: el disparo `informe` ve 11 herramientas y el de `vigilancia` 8. Menos herramientas significa un prompt más corto, y eso es latencia (§6).
+Perfiles: el disparo `informe` ve 12 herramientas y el de `vigilancia` 9. Menos herramientas significa un prompt más corto, y eso es latencia (§6).
 
 ## 4. Guardia (orden)
 
@@ -57,7 +57,9 @@ Perfiles: el disparo `informe` ve 11 herramientas y el de `vigilancia` 8. Menos 
 3. Para las acciones: no en OFF, máximo 5 por activación y límite por pase.
 4. Comprobación propia: rango del parámetro, ventana dentro del registro, plazo del informe.
 
-Después de la guardia, el árbitro del OBC decide según el modo. En SOMBRA, todo se calcula y se registra, pero no tiene efecto.
+Después de la guardia, el árbitro del OBC decide según el modo.
+
+**Respuesta del OBC.** Cada petición recibe una `RESPUESTA_PETICION` del árbitro: `aceptada`, `registrada`, `ignorada_sombra` o `rechazada_*`. Si la CM5 se apaga antes de enviarla, queda como `no_entregada`. El servicio guarda las 30 últimas, de cualquier origen (agente, reglas, suelo), y persisten entre pases como la bitácora. Dentro de la activación, la herramienta de acción solo devuelve `encolada`; en la siguiente, el agente ve el resultado con `consultar_peticiones`. Es otro mensaje del ICD que hay que acordar con FSW. En SOMBRA, todo se calcula y se registra, pero no tiene efecto.
 
 ## 5. Cuándo se activa el LLM
 
@@ -79,8 +81,8 @@ Resultados con el cliente `guion` (tokens estimados, perfiles PROVISIONALES):
 
 | | CM5 (25/4 tok/s, carga 20 s) | Jetson Orin Nano (400/18 tok/s, carga 8 s) |
 |---|---|---|
-| Prompt del disparo informe | ~1900 tokens | ~1900 tokens |
-| Latencia del informe | 103–118 s | 13–18 s |
+| Prompt del disparo informe | ~2050 tokens | ~2050 tokens |
+| Latencia del informe | 105–125 s | 14–18 s |
 | t1 mínimo para que el informe llegue enriquecido | **≈ 180 s** (+0,33 Wh/pase, +32 %) | **≈ 75 s** (+0,04 Wh/pase) |
 | Latencia de vigilancia (media / máx) | 19 / 67 s | 2 / 6 s |
 
@@ -122,11 +124,11 @@ El servidor `mcp` se puede registrar en Claude Desktop o Claude Code para probar
 1. Correr los 13 escenarios con `--llm ollama` y 2–3 modelos pequeños. Comparar con `guion`: decisiones de cierre (mensajes servidos frente a entradas en seguro), rechazos de la guardia, alucinaciones en el resumen y tokens reales.
 2. Medir tokens/s de prompt y de salida y el tiempo de carga del modelo en la CM5 y en una Jetson. Sustituir los perfiles PROVISIONALES.
 3. Reducir el prompt del informe: descripciones más cortas, menos herramientas o esquemas compactos. Medir cuánto baja t1.
-4. Decidir con FSW si `PRIORIZAR_BAJADA` entra en el ICD.
+4. Decidir con FSW si `PRIORIZAR_BAJADA` y `RESPUESTA_PETICION` entran en el ICD.
 5. Ajuste fino, o ejemplos en el prompt, con trazas del `guion` como demostraciones (`salida/traza_agente_*.jsonl`).
 
 ## 10. Fuera de alcance
 
-- Que el LLM mande telecomandos de plataforma o cambie modos del OBC.
+- Que el LLM mande telecomandos de plataforma u ordene modos del OBC. Su única influencia sobre los modos es `pedir_cierre_pase`, que adelanta la vuelta de NOMINAL a ESPERA que el OBC haría en el LOS. No lleva a SEGURO, no lo saca de SEGURO y no se salta la comprobación de salud.
 - Que el agente vea mensajes LoRa.
 - Compartir la GPU o CPU con el chatbot. Hoy se modela solo la latencia del agente; en la CM5, los dos modelos competirían por la CPU y la RAM, y la prioridad es del chatbot. Si hay cambio de placa, el estudio tiene que incluirlo.

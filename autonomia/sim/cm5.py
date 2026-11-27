@@ -42,6 +42,8 @@ class CM5:
         self.chatbot.cerrar()
         self.encendida = self.colgada = False
         self._informe, self._t_entrega = None, None
+        for pet in self._cola:            # lo que no llegó a salir se pierde con la alimentación
+            self.servicio.resolver(pet, "no_entregada", t)
         self._cola = []
         self.planta.cm5_encendida = False
         self.planta.carga_util_w = 0.0
@@ -119,7 +121,8 @@ class CM5:
                                                 self._efem.fraccion_eclipse, self._entorno(t, obc)))
 
         while self._cola and self._cola[0].t <= t and self.encendida:
-            obc.peticion(self._cola.pop(0), t)
+            pet = self._cola.pop(0)
+            self.servicio.resolver(pet, obc.peticion(pet, t), t)     # RESPUESTA_PETICION
         if not self.encendida:
             return
 

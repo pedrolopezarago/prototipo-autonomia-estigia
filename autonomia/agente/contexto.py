@@ -39,6 +39,7 @@ class Contexto:
     prevision: dict | None = None
     bitacora: list[str] = field(default_factory=list)
     ajustes: list[dict] = field(default_factory=list)
+    peticiones: list[dict] = field(default_factory=list)   # historial con la respuesta del OBC
     emitir: Callable[[Peticion], str] = lambda pet: "sin_salida"
     reloj: float = 0.0
 

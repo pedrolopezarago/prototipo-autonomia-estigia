@@ -140,6 +140,14 @@ def leer_bitacora(ctx: Contexto, a: dict) -> dict:
     return {"entradas": list(ctx.bitacora)}
 
 
+def consultar_peticiones(ctx: Contexto, a: dict) -> dict:
+    ultimas = ctx.peticiones[-a.get("ultimas", 10):]
+    if a.get("solo_mias"):
+        ultimas = [p for p in ctx.peticiones if p["origen"] == "agente"][-a.get("ultimas", 10):]
+    return {"peticiones": [dict(p, hace_s=round(ctx.ahora - p["t"])) for p in ultimas],
+            "nota": "pendiente = aún no ha llegado al OBC; no_entregada = la CM5 se apagó antes"}
+
+
 # ---------------- acción ----------------
 def _pedir(ctx: Contexto, tipo: str, motivo: str, datos: dict | None = None) -> dict:
     res = ctx.emitir(Peticion(tipo, ctx.ahora, motivo[:120], datos, origen="agente"))
@@ -236,8 +244,13 @@ def catalogo(ajustables: dict | None = None) -> list[Herramienta]:
                     False, consultar_procedimiento),
         Herramienta("leer_bitacora", "Notas que dejaste en activaciones anteriores (persisten entre pases).",
                     _obj(), False, leer_bitacora),
-        Herramienta("pedir_cierre_pase", "Pide al OBC cerrar el pase actual (fin de admisión LoRa y cierre "
-                    "ordenado en t2) para llegar con batería al siguiente. Una vez por pase.",
+        Herramienta("consultar_peticiones", "Qué respondió el OBC a las últimas peticiones (tuyas, de las "
+                    "reglas y del suelo): aceptada, ignorada en sombra, rechazada o no entregada. Persiste entre pases.",
+                    _obj({"ultimas": {"type": "integer", "minimum": 1, "maximum": 30},
+                          "solo_mias": {"type": "boolean"}}), False, consultar_peticiones),
+        Herramienta("pedir_cierre_pase", "Pide al OBC adelantar el fin del pase para llegar con batería al "
+                    "siguiente. Con LoRa abierto: deja de admitir mensajes y cierra en t2. Antes de LoRa: el OBC "
+                    "apaga la carga útil y el pase queda solo para TTC (sin chatbot). Una vez por pase.",
                     _obj({"motivo": _texto(120, "por qué, con los números de prever_energia")}, ("motivo",)),
                     True, pedir_cierre_pase),
         Herramienta("enviar_aviso", "Aviso de anomalía al OBC, que lo registra y lo baja a tierra.",

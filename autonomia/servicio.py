@@ -39,6 +39,8 @@ class ServicioAutonomia:
         self.ultima_prevision: dict | None = None
         self.bitacora: list[str] = []          # persiste entre encendidos (tarjeta de la CM5)
         self.ajustes: list[dict] = []
+        self.peticiones: list[dict] = []       # historial con la respuesta del OBC; persiste como la bitácora
+        self._por_peticion: dict[int, dict] = {}
         self._salida: list[Peticion] = []      # peticiones del agente, con su hora de llegada
         self._volcado: Volcado | None = None
         self._anomalias: list = []
@@ -66,8 +68,29 @@ class ServicioAutonomia:
     def tiempo_analisis_s(self, volcado: Volcado) -> float:
         return len(volcado.muestras) * self.p["coste_analisis_s_muestra"]
 
+    # ---------- historial de peticiones ----------
+    MAX_HISTORIAL = 30
+
+    def registrar(self, pet: Peticion) -> Peticion:
+        """Apunta una petición al emitirla, de cualquier origen (reglas, suelo, agente)."""
+        e = {"t": round(pet.t), "tipo": pet.tipo, "origen": pet.origen, "motivo": pet.motivo,
+             "resultado": "pendiente", "t_respuesta": None}
+        self.peticiones.append(e)
+        self._por_peticion[id(pet)] = e
+        if len(self.peticiones) > self.MAX_HISTORIAL:
+            viejo = self.peticiones.pop(0)
+            self._por_peticion = {k: v for k, v in self._por_peticion.items() if v is not viejo}
+        return pet
+
+    def resolver(self, pet: Peticion, resultado: str, t: float) -> None:
+        """RESPUESTA_PETICION del OBC (o no_entregada si la CM5 se apagó antes)."""
+        e = self._por_peticion.pop(id(pet), None)
+        if e is not None:
+            e.update(resultado=resultado, t_respuesta=round(t))
+
     # ---------- agente ----------
     def _emitir(self, pet: Peticion) -> str:
+        self.registrar(pet)
         self._salida.append(pet)
         if pet.tipo == "CERRAR_PASE":
             self._cierre_pedido = True
@@ -80,7 +103,7 @@ class ServicioAutonomia:
                         anomalias=self._anomalias, efemerides=e.get("efemerides"), tv=e.get("tv"),
                         fin_pase=e.get("fin_pase"), aos=e.get("aos"), fase=e.get("fase"),
                         modo_obc=e.get("modo_obc"), factor_gen=self.factor_gen, bitacora=self.bitacora,
-                        ajustes=self.ajustes, emitir=self._emitir, **extra)
+                        ajustes=self.ajustes, peticiones=self.peticiones, emitir=self._emitir, **extra)
 
     def _activar(self, ctx, situacion: dict, plazo_s: float = math.inf):
         try:
@@ -142,7 +165,7 @@ class ServicioAutonomia:
         """Suelo determinista: un aviso por cada anomalía de severidad alta, haya agente o no."""
         if informe is None or not self.activo:
             return []
-        return [Peticion("AVISO_ANOMALIA", informe.t, f"{a.tipo}@{round(a.t_ini)}")
+        return [self.registrar(Peticion("AVISO_ANOMALIA", informe.t, f"{a.tipo}@{round(a.t_ini)}"))
                 for a in informe.anomalias if a.severidad >= 3]
 
     # ---------- vigilancia ----------
@@ -165,7 +188,7 @@ class ServicioAutonomia:
             if not cerrar:
                 return []
             self._cierre_pedido = True
-            return [Peticion("CERRAR_PASE", t, motivo)]
+            return [self.registrar(Peticion("CERRAR_PASE", t, motivo))]
 
         en_banda = prev["soc_proximo_si_sigue"] < prev["objetivo"] + self.p["banda_disparo_soc"]
         if en_banda and t >= self._agente_libre:
@@ -183,6 +206,6 @@ class ServicioAutonomia:
                 and prev["soc_proximo_si_sigue"] < prev["objetivo"] and prev["cerrar_en_s"] <= 0):
             self._cierre_pedido = True
             self.intervenciones_suelo += 1
-            salida.append(Peticion("CERRAR_PASE", t, "suelo determinista: el agente no cerró a tiempo",
-                                   origen="suelo"))
+            salida.append(self.registrar(Peticion("CERRAR_PASE", t, "suelo determinista: el agente no cerró a tiempo",
+                                                  origen="suelo")))
         return salida

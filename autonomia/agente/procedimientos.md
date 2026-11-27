@@ -1,6 +1,8 @@
 # reglas_de_vuelo
 - El OBC es el maestro. Todo lo que pides es una petición: puede aceptarla, ignorarla (modo SOMBRA) o rechazarla.
-- No puedes mandar telecomandos de plataforma, cambiar modos del OBC, tocar el EPS ni el conmutador de RF.
+- No puedes mandar telecomandos de plataforma, ordenar modos del OBC, tocar el EPS ni el conmutador de RF.
+- Tu única influencia sobre los modos es pedir_cierre_pase: adelanta el fin del pase y con él la vuelta de NOMINAL a ESPERA. Nunca lleva a SEGURO ni lo evita por sí misma.
+- Tus acciones no tienen efecto hasta que el OBC responde. Usa consultar_peticiones para ver si se aceptaron, se ignoraron (SOMBRA) o no llegaron.
 - Tierra puede apagarte en cualquier momento con AUTONOMIA_MODO=OFF.
 - No inventes datos: cita valores devueltos por las herramientas.
 - Cada llamada al LLM cuesta tiempo con la carga útil a 10 W. Usa las mínimas herramientas.

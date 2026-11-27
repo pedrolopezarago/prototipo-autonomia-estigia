@@ -27,6 +27,10 @@ TIPOS_ANOMALIA = ("soc_bajo", "temperatura_bateria", "lcl_disparo", "generacion_
                   "corte_subtension")
 SUBSISTEMAS = ("EPS", "TCS", "ADCS", "OBC", "PL")
 PETICIONES = ("CERRAR_PASE", "AVISO_ANOMALIA", "PRIORIZAR_BAJADA")
+# RESPUESTA_PETICION (OBC → CM5): el árbitro devuelve uno de estos por cada petición.
+# "no_entregada" lo pone la CM5 si se apaga antes de poder enviarla.
+RESULTADOS = ("aceptada", "registrada", "ignorada_sombra", "rechazada_off", "rechazada_sin_pase",
+              "rechazada_datos", "rechazada_desconocida", "no_entregada")
 # Recomendaciones del agente a tierra: 1 B cada una en el informe
 RECOMENDACIONES = ("REVISAR_PANELES", "REVISAR_TERMICO", "REVISAR_ADCS", "REVISAR_OBC", "REVISAR_CM5",
                    "DESCARGAR_HK_COMPLETO", "REDUCIR_TRAFICO_LORA", "AMPLIAR_T1")

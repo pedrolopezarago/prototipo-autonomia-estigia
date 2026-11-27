@@ -127,10 +127,10 @@ hardware = "cm5"                   # perfil con el que se proyecta la latencia
 max_pasos = 4                      # rondas LLM ↔ herramientas por activación
 precargar_contexto = true          # mete anomalías / previsión en el primer mensaje: una ronda menos
 perfil_informe = ["estado_satelite", "listar_anomalias", "leer_telemetria", "listar_eventos",
-                  "consultar_procedimiento", "leer_bitacora", "enviar_aviso", "priorizar_bajada",
+                  "consultar_procedimiento", "leer_bitacora", "consultar_peticiones", "enviar_aviso", "priorizar_bajada",
                   "escribir_resumen", "recomendar_tierra", "anotar_bitacora"]
 perfil_vigilancia = ["estado_satelite", "prever_energia", "proximos_pases", "consultar_procedimiento",
-                     "leer_bitacora", "pedir_cierre_pase", "ajustar_parametro", "anotar_bitacora"]
+                     "leer_bitacora", "consultar_peticiones", "pedir_cierre_pase", "ajustar_parametro", "anotar_bitacora"]
 
 [agente.ajustables]                # lo único que el agente puede cambiar, y en qué rango
 margen_soc = [0.0, 0.10]

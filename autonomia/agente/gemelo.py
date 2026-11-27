@@ -57,7 +57,12 @@ def congelar(cfg: dict, esc: dict, pase: int, momento: str, modo: str | None = N
         srv._volcado = m.cm5.volcados[-1] if m.cm5.volcados else None
         srv._anomalias = detectar(srv._volcado.muestras, srv._volcado.eventos, srv.p) if srv._volcado else []
     ctx = srv.contexto(t, momento, entorno, **extra)
-    ctx.emitir = lambda pet: o.peticion(pet, t)
+    def emitir(pet):
+        srv.registrar(pet)
+        res = o.peticion(pet, t)
+        srv.resolver(pet, res, t)
+        return res
+    ctx.emitir = emitir
     servidor = crear_servidor(cfg["agente"])
     servidor.ctx = ctx
     return m, servidor

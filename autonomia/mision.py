@@ -216,5 +216,6 @@ class Mision:
             "informes_con_resumen": sum(bool(i.texto) for i in self.tierra.informes),
             "recomendaciones": sum(len(i.recomendaciones) for i in self.tierra.informes),
             "ajustes_parametros": len(srv.ajustes),
+            "peticiones_no_entregadas": sum(p["resultado"] == "no_entregada" for p in srv.peticiones),
             **(srv.agente.estadisticas() if srv.agente else {}),
         }

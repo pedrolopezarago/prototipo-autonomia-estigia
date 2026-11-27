@@ -81,7 +81,7 @@ class TestMCP(unittest.TestCase):
         self.assertEqual(r["protocolVersion"], "2025-06-18")
         self.assertEqual(r["serverInfo"]["name"], "estigia-autonomia")
         tools = {t["name"]: t for t in self.c.listar_herramientas()}
-        self.assertEqual(len(tools), 15)
+        self.assertEqual(len(tools), 16)
         self.assertTrue(tools["prever_energia"]["annotations"]["readOnlyHint"])
         self.assertFalse(tools["pedir_cierre_pase"]["annotations"]["readOnlyHint"])
 
@@ -231,6 +231,38 @@ class TestAgente(unittest.TestCase):
         self.assertEqual(act.llamadas_llm, cfg()["agente"]["max_pasos"])
 
 
+class TestRespuestasOBC(unittest.TestCase):
+    def test_historial_y_herramienta(self):
+        s = ServicioAutonomia(p_autonomia(modo_inicial="ACTIVA"))
+        s._volcado = volcado()
+        srv = crear_servidor(cfg()["agente"])
+        srv.ctx = s.contexto(100.0, "manual", entorno(100.0))
+        srv.llamar("pedir_cierre_pase", {"motivo": "SoC"})
+        srv.llamar("enviar_aviso", {"tipo": "soc_bajo", "severidad": 2, "motivo": "m"})
+        cierre, aviso = s.sacar_salida()
+        r = srv.llamar("consultar_peticiones", {})["structuredContent"]["peticiones"]
+        self.assertEqual([p["resultado"] for p in r], ["pendiente", "pendiente"])
+        s.resolver(cierre, "aceptada", 130.0)
+        s.resolver(aviso, "no_entregada", 140.0)
+        r = srv.llamar("consultar_peticiones", {"solo_mias": True})["structuredContent"]["peticiones"]
+        self.assertEqual([(p["tipo"], p["resultado"]) for p in r],
+                         [("CERRAR_PASE", "aceptada"), ("AVISO_ANOMALIA", "no_entregada")])
+        self.assertTrue(srv.describir(srv.herramientas["consultar_peticiones"])["annotations"]["readOnlyHint"])
+
+    def test_mision_resuelve_todas(self):
+        from autonomia.mision import Mision
+        from autonomia.evaluar import cargar_escenario
+        for nombre, esperado in (("agente_activo", "aceptada"), ("sombra", "ignorada_sombra")):
+            m = Mision(cfg(), cargar_escenario(RAIZ / "escenarios" / f"{nombre}.toml"), agente=True)
+            m.correr()
+            res = {p["resultado"] for p in m.servicio.peticiones}
+            self.assertNotIn("pendiente", res, nombre)
+            self.assertIn(esperado, res, nombre)
+            obc = [p["resultado"] for p in m.obc.peticiones][-len(m.servicio.peticiones):]
+            mias = [p["resultado"] for p in m.servicio.peticiones if p["resultado"] != "no_entregada"]
+            self.assertEqual(obc[-len(mias):], mias, nombre)      # lo que ve el agente es lo que dijo el OBC
+
+
 class TestClientesLLM(unittest.TestCase):
     MENSAJES = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
                 {"role": "assistant", "content": "", "llamadas": [{"id": "k1", "nombre": "prever_energia", "args": {}}]},
@@ -280,7 +312,7 @@ class TestServidorStdio(unittest.TestCase):
         c = ClienteMCP(Stdio(cmd, cwd=RAIZ, stderr=subprocess.DEVNULL))
         try:
             self.assertEqual(c.inicializar()["serverInfo"]["name"], "estigia-autonomia")
-            self.assertEqual(len(c.listar_herramientas()), 15)
+            self.assertEqual(len(c.listar_herramientas()), 16)
             an = c.llamar("listar_anomalias", {})["structuredContent"]["anomalias"]
             lcl = [a for a in an if a["tipo"] == "lcl_disparo"]
             self.assertEqual(len(lcl), 1)
