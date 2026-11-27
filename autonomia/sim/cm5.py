@@ -26,6 +26,7 @@ class CM5:
         self.volcados: list = []          # para exportar al banco
         self.analisis_s: list[float] = []
         self.can_s: list[float] = []
+        self._cola: list = []             # peticiones que todavía no han llegado al OBC (latencia del agente)
 
     def encender(self, t: float) -> None:
         self.encendida, self.colgada = True, False
@@ -33,6 +34,7 @@ class CM5:
         self.t_ultimo_latido = t
         self._volcado_recibido = False
         self._informe, self._t_entrega = None, None
+        self._cola = []
         self.servicio.nuevo_encendido()
         self.planta.cm5_encendida = True
 
@@ -40,6 +42,7 @@ class CM5:
         self.chatbot.cerrar()
         self.encendida = self.colgada = False
         self._informe, self._t_entrega = None, None
+        self._cola = []
         self.planta.cm5_encendida = False
         self.planta.carga_util_w = 0.0
         self.planta.lora_tx = False
@@ -67,6 +70,13 @@ class CM5:
             w += cu["lora_rx_w"] + (cu["lora_tx_w"] if generando else 0.0)
         return min(w, cu["peor_caso_w"])
 
+    def _entorno(self, t: float, obc) -> dict:
+        return {"efemerides": self._efem, "aos": obc.pase.aos if obc.pase else None, "fase": obc.fase,
+                "modo_obc": obc.modo, "tv": obc.telemetria_viva(t), "fin_pase": obc.fin_pase}
+
+    def _encolar(self, peticiones) -> None:
+        self._cola = sorted(self._cola + list(peticiones), key=lambda p: p.t)
+
     def paso(self, t: float, obc) -> None:
         if not self.encendida:
             self.planta.carga_util_w = 0.0
@@ -90,7 +100,8 @@ class CM5:
             self.servicio.fijar_modo(obc.autonomia_modo)
             t_can = volcado.bytes * 8 / (self.can["tasa_bps"] * self.can["eficiencia"])
             disponible = obc.pase.aos - t - t_can
-            informe, dur = self.servicio.preparar_informe(t + t_can, volcado, disponible)
+            informe, dur = self.servicio.preparar_informe(t + t_can, volcado, disponible, self._entorno(t, obc))
+            self._encolar(self.servicio.sacar_salida())
             self._informe, self._t_entrega = informe, t + t_can + dur
             self.volcados.append(volcado)
             self.can_s.append(t_can)
@@ -99,15 +110,18 @@ class CM5:
         if self._t_entrega is not None and t >= self._t_entrega:
             if self._informe is not None:
                 obc.recibir_informe(self._informe, t)
-                for pet in self.servicio.avisos(self._informe):
-                    obc.peticion(pet, t)
+                self._encolar(self.servicio.avisos(self._informe))
             self._informe, self._t_entrega = None, None
 
         if obc.pase is not None and obc.carga_util_en_pase and self._volcado_recibido:
             sig = self._efem.pases[0][0] if self._efem.pases else None
-            for pet in self.servicio.vigilar(t, obc.telemetria_viva(t), obc.fin_pase, sig,
-                                             self._efem.fraccion_eclipse):
-                obc.peticion(pet, t)
+            self._encolar(self.servicio.vigilar(t, obc.telemetria_viva(t), obc.fin_pase, sig,
+                                                self._efem.fraccion_eclipse, self._entorno(t, obc)))
+
+        while self._cola and self._cola[0].t <= t and self.encendida:
+            obc.peticion(self._cola.pop(0), t)
+        if not self.encendida:
+            return
 
         generando = self.chatbot.paso(t, puede_servir=obc.rf == "lora")
         self.planta.lora_tx = generando and obc.rf == "lora"

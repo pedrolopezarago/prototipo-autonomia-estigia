@@ -49,6 +49,7 @@ class OBC:
         self._ultimo_aos = -1.0
         self._subida_hecha = self._bajada_hecha = False
         self._informe: Informe | None = None
+        self._ventana: tuple[float, float] | None = None   # PRIORIZAR_BAJADA aceptada
         self._wh_pase = 0.0
         self._en_corte = False
         self._t_corte = 0.0
@@ -97,6 +98,13 @@ class OBC:
             res = "ignorada_sombra"
         elif pet.tipo == "AVISO_ANOMALIA":
             res = "registrada"
+        elif pet.tipo == "PRIORIZAR_BAJADA":
+            d = pet.datos or {}
+            if "t_ini" not in d or "t_fin" not in d or d["t_fin"] <= d["t_ini"]:
+                res = "rechazada_datos"
+            else:
+                res = "aceptada"     # se aplica en la próxima bajada TTC
+                self._ventana = (d["t_ini"], d["t_fin"])
         elif pet.tipo == "CERRAR_PASE":
             if self.pase is None or self.modo != "NOMINAL" or not self.carga_util_en_pase:
                 res = "rechazada_sin_pase"
@@ -110,8 +118,10 @@ class OBC:
                     self.cm5.apagar(t)
         else:
             res = "rechazada_desconocida"
-        self.peticiones.append({"t": t, "tipo": pet.tipo, "motivo": pet.motivo, "resultado": res})
+        self.peticiones.append({"t": t, "tipo": pet.tipo, "motivo": pet.motivo, "resultado": res,
+                                "origen": pet.origen})
         self.traza.escribir("peticion", t, peticion=pet.tipo, motivo=pet.motivo, resultado=res,
+                            origen=pet.origen, datos=pet.datos,
                             prevision=self.cm5.servicio.ultima_prevision if pet.tipo == "CERRAR_PASE" else None)
         return res
 
@@ -175,7 +185,8 @@ class OBC:
         if self._informe is not None:
             inf_bytes = len(self._informe.a_bytes(self.cfg["autonomia"]["informe_max_bytes"]))
             self.bytes_informe_max = max(self.bytes_informe_max, inf_bytes)
-        r = self.tierra.recibir(t, presupuesto, muestras, eventos, self._informe, inf_bytes)
+        r = self.tierra.recibir(t, presupuesto, muestras, eventos, self._informe, inf_bytes, self._ventana)
+        self._ventana = None
         self._resumen.update(bajada=r)
         self.traza.escribir("bajada", t, **r, informe_bytes=inf_bytes)
 

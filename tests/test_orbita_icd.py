@@ -50,7 +50,7 @@ class TestICD(unittest.TestCase):
     def test_informe_compacto_y_truncado(self):
         an = [Anomalia("lcl_disparo", "ADCS", 100 + i, 110 + i, 2 + (i == 3), 0.0, 0.04) for i in range(50)]
         inf = Informe(1000.0, True, 1.0, an)
-        self.assertEqual(len(inf.a_bytes()), BYTES_CABECERA_INFORME + 50 * BYTES_ANOMALIA)
+        self.assertEqual(len(inf.a_bytes()), BYTES_CABECERA_INFORME + 50 * BYTES_ANOMALIA + 1)   # +1: n.º de recomendaciones
         corto = inf.a_bytes(max_bytes=100)
         self.assertLessEqual(len(corto), 100)
         # la de severidad 3 va primero

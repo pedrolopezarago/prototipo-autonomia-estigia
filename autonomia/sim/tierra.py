@@ -20,10 +20,12 @@ class Tierra:
         self.detecciones_bordo: list[tuple[Anomalia, float]] = []  # anomalías del informe de a bordo
         self.informes: list[Informe] = []
         self.bytes_bajados = 0
+        self.muestras_ventana = 0     # muestras a resolución completa por PRIORIZAR_BAJADA
 
     def recibir(self, t: float, presupuesto: int, muestras: list[MuestraHK], eventos: list[Evento],
-                informe: Informe | None, informe_bytes: int) -> dict:
-        """Reparte el presupuesto: informe > eventos > housekeeping diezmado."""
+                informe: Informe | None, informe_bytes: int,
+                ventana: tuple[float, float] | None = None) -> dict:
+        """Reparte el presupuesto: informe > eventos > ventana priorizada > housekeeping diezmado."""
         libre = presupuesto
         if informe is not None and informe_bytes <= libre:
             libre -= informe_bytes
@@ -36,15 +38,25 @@ class Tierra:
             n_ev = min(len(eventos), libre // BYTES_EVENTO)
             ev = eventos[:n_ev]
             libre -= n_ev * BYTES_EVENTO
+        prioridad: list[MuestraHK] = []
+        if ventana is not None:
+            prioridad = [m for m in muestras if ventana[0] <= m.t <= ventana[1]][:max(0, libre // BYTES_MUESTRA)]
+            libre -= len(prioridad) * BYTES_MUESTRA
+            self.muestras_ventana += len(prioridad)
+            ya = {id(m) for m in prioridad}
+            muestras = [m for m in muestras if id(m) not in ya]
         cabe = libre // BYTES_MUESTRA
         if cabe >= len(muestras):
-            recibidas = muestras
+            resto = muestras
         elif cabe <= 0:
-            recibidas = []
+            resto = []
         else:
-            recibidas = muestras[::math.ceil(len(muestras) / cabe)]
+            resto = muestras[::math.ceil(len(muestras) / cabe)]
+        recibidas = sorted(prioridad + resto, key=lambda m: m.t)
+        libre += len(prioridad) * BYTES_MUESTRA
         usados = presupuesto - libre + len(recibidas) * BYTES_MUESTRA
         self.bytes_bajados += usados
         self.detecciones += [(a, t) for a in detectar(recibidas, ev, self.p)]
         return {"informe": informe is not None, "eventos": len(ev), "muestras": len(recibidas),
-                "muestras_generadas": len(muestras), "bytes": usados}
+                "muestras_ventana": len(prioridad), "muestras_generadas": len(muestras) + len(prioridad),
+                "bytes": usados}

@@ -1,7 +1,7 @@
 # Prototipo de autonomía de Estigia (CubeSat 2U, Pluton UPV). Spec: .plans/autonomia-estigia-spec.md
 # PROVISIONAL = sustituir por datos del equipo (Mission Analysis, IA, FSW) o por medidas de banco.
 
-decisor = "reglas"                 # "reglas" (vuelo) | "llm" (solo para comparar, en otra máquina)
+decisor = "reglas"                 # "reglas" (capa determinista sola) | "agente" (LLM + MCP, ver [agente]) | "llm" (decisor antiguo)
 dt_s = 5.0
 
 [rutas]
@@ -104,11 +104,69 @@ muestras_min_arco = 30
 soc_limite = 0.30
 temp_bateria_min_c = 5.0
 temp_bateria_max_c = 45.0
-resumen_llm = false                # frase opcional del LLM en el informe
+resumen_llm = false                # frase opcional del decisor "llm" antiguo
 informe_max_bytes = 400
+banda_disparo_soc = 0.05           # el agente se activa en vigilancia si el SoC previsto < objetivo + banda
+suelo_reglas = true                # si el agente no pide cerrar y el SoC previsto cae del objetivo, las reglas lo piden
+ventana_max_s = 1800.0             # ventana máxima de priorizar_bajada (cabe en ~25 KB de bajada)
 
 [llm]                              # solo para el decisor "llm"
 modelo = "franciscobdl/Estigia2:latest"
 host = "http://localhost:11434"
 timeout_s = 60.0
 temperatura = 0.2
+
+[agente]                           # LLM con herramientas MCP. Spec: .plans/agente-mcp-spec.md
+llm = "guion"                      # guion (sin LLM: prueba la tubería) | ollama | openai (llama.cpp, vLLM) | adversario
+modelo = "qwen3:4b"                # tiene que admitir llamada a herramientas; el del chatbot no sirve
+host = "http://localhost:11434"
+timeout_s = 120.0
+temperatura = 0.1
+pensar = false                     # qwen3: sin razonamiento largo (latencia)
+hardware = "cm5"                   # perfil con el que se proyecta la latencia
+max_pasos = 4                      # rondas LLM ↔ herramientas por activación
+precargar_contexto = true          # mete anomalías / previsión en el primer mensaje: una ronda menos
+perfil_informe = ["estado_satelite", "listar_anomalias", "leer_telemetria", "listar_eventos",
+                  "consultar_procedimiento", "leer_bitacora", "enviar_aviso", "priorizar_bajada",
+                  "escribir_resumen", "recomendar_tierra", "anotar_bitacora"]
+perfil_vigilancia = ["estado_satelite", "prever_energia", "proximos_pases", "consultar_procedimiento",
+                     "leer_bitacora", "pedir_cierre_pase", "ajustar_parametro", "anotar_bitacora"]
+
+[agente.ajustables]                # lo único que el agente puede cambiar, y en qué rango
+margen_soc = [0.0, 0.10]
+periodo_vigilancia_s = [15.0, 120.0]
+banda_disparo_soc = [0.0, 0.20]
+
+[agente.limites]
+max_acciones_activacion = 5
+
+[agente.limites.por_pase]
+pedir_cierre_pase = 1
+enviar_aviso = 3
+priorizar_bajada = 1
+ajustar_parametro = 2
+recomendar_tierra = 4
+escribir_resumen = 2
+anotar_bitacora = 3
+
+# Perfiles de hardware para proyectar la latencia del LLM. Todos PROVISIONALES: medir en banco.
+[agente.perfiles_hardware.cm5]     # Cortex-A76 ×4, modelo de ~4B en Q4 con llama.cpp, sin GPU
+prompt_tok_s = 25.0
+salida_tok_s = 4.0
+sobrecarga_s = 0.5
+carga_modelo_s = 20.0
+cache_prefijo = true
+
+[agente.perfiles_hardware.jetson_orin_nano]   # GPU Ampere, mismo modelo
+prompt_tok_s = 400.0
+salida_tok_s = 18.0
+sobrecarga_s = 0.3
+carga_modelo_s = 8.0
+cache_prefijo = true
+
+[agente.perfiles_hardware.medido]  # usa el tiempo real que tarda el LLM de la máquina donde corre
+medido = true
+sobrecarga_s = 0.0
+prompt_tok_s = 1.0
+salida_tok_s = 1.0
+carga_modelo_s = 0.0

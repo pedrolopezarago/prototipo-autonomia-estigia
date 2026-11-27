@@ -44,12 +44,16 @@ def parametros_autonomia(cfg: dict) -> dict:
              soc_min_carga_util=cfg["obc"]["soc_min_carga_util"],
              adcs_corriente_a=cfg["eps"]["adcs_w"] / 5.0,
              potencia_carga_util_w=cfg["carga_util"]["peor_caso_w"])
+    a = cfg.get("agente", {})
+    p.update(ajustables=dict(a.get("ajustables", {})), precargar_contexto=a.get("precargar_contexto", True))
     return p
 
 
 class Mision:
     def __init__(self, cfg: dict, esc: dict, decisor=None, traza: Traza | None = None,
-                 interruptor: Interruptor | None = None, efemerides: Efemerides | None = None):
+                 interruptor: Interruptor | None = None, efemerides: Efemerides | None = None,
+                 agente=None):
+        """agente: None (solo capa determinista), True (se construye con [agente]) o un Agente ya hecho."""
         cfg = fusionar(cfg, esc.get("config", {}))
         self.cfg, self.esc = cfg, esc
         self.dt = cfg["dt_s"]
@@ -62,8 +66,13 @@ class Mision:
                              [f for f in self.fallos if f.tipo not in ("seu_obc", "cm5_colgada")],
                              self.dt, cfg["eps"]["carga_inicial"], cfg["trafico"].get("semilla", 0))
         self.planta._corte_soc = cfg["obc"]["corte_subtension"]
+        if agente is None and esc.get("requiere_agente"):
+            agente = True
+        if agente is True:
+            from .agente import crear_agente
+            agente = crear_agente(cfg, self.traza)
         self.servicio = ServicioAutonomia(p_aut, decisor,
-                                          interruptor or Interruptor(cfg["rutas"]["interruptor"]))
+                                          interruptor or Interruptor(cfg["rutas"]["interruptor"]), agente)
         self.chatbot = Chatbot(cfg["chatbot"], cfg["trafico"])
         self.cm5 = CM5(cfg["carga_util"], cfg["can"], self.servicio, self.chatbot, self.planta)
         self.tierra = Tierra(p_aut, cfg["obc"]["tierra_recibe_eventos"])
@@ -89,9 +98,16 @@ class Mision:
         return out
 
     def correr(self) -> dict:
-        t, n = 0.0, 0
+        self.avanzar_hasta(self.duracion)
+        return self.resultado()
+
+    def avanzar_hasta(self, t_fin: float, parar=None) -> float:
+        """Avanza el lazo hasta t_fin o hasta que parar(mision, t) sea cierto. Devuelve el t alcanzado."""
+        t, n = getattr(self, "_t", 0.0), getattr(self, "_n", 0)
         cada = max(1, int(60 / self.dt))
-        while t < self.duracion:
+        while t < t_fin:
+            if parar is not None and parar(self, t):
+                break
             for e in self.planta.paso(t):
                 self.traza.escribir("evento_planta", t, evento=e)
             while self._cuelgues and self._cuelgues[0] <= t:
@@ -108,7 +124,8 @@ class Mision:
                                     calentador=s.calentador)
             t += self.dt
             n += 1
-        return self.resultado()
+        self._t, self._n = t, n
+        return t
 
     # ---------- verdad de referencia ----------
     def _ventana(self, f: Fallo) -> tuple[float, float]:
@@ -191,4 +208,13 @@ class Mision:
             "peticiones_sombra": sum(p["resultado"] == "ignorada_sombra" for p in pet),
             "avisos": sum(p["tipo"] == "AVISO_ANOMALIA" for p in pet),
             "fallos_decisor": srv.fallos_decisor,
+            # agente
+            "intervenciones_suelo": srv.intervenciones_suelo,
+            "peticiones_agente": sum(p["origen"] == "agente" for p in pet),
+            "ventanas_priorizadas": sum(p["tipo"] == "PRIORIZAR_BAJADA" and p["resultado"] == "aceptada" for p in pet),
+            "muestras_ventana": self.tierra.muestras_ventana,
+            "informes_con_resumen": sum(bool(i.texto) for i in self.tierra.informes),
+            "recomendaciones": sum(len(i.recomendaciones) for i in self.tierra.informes),
+            "ajustes_parametros": len(srv.ajustes),
+            **(srv.agente.estadisticas() if srv.agente else {}),
         }

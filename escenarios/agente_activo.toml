@@ -1,0 +1,26 @@
+descripcion = "El agente en ACTIVA sobre una Jetson con t1 = 90 s. Encuentra los dos disparos de LCL en el registro completo, escribe el resumen, recomienda y pide bajar a resolución completa la ventana de cada uno: tierra pasa de ver 1 a ver los 2 con sus propios datos."
+duracion_s = 172800.0
+requiere_agente = true
+fallos = [
+  { tipo = "lcl_disparo", pase = 4, desde_aos_s = -30000.0, dur_s = 10.0 },
+  { tipo = "lcl_disparo", pase = 1, desde_aos_s = -3000.0, dur_s = 10.0 },
+]
+
+[config.autonomia]
+modo_inicial = "ACTIVA"
+
+[config.pase]
+t1_s = 90.0
+
+[config.agente]
+hardware = "jetson_orin_nano"
+
+[criterios]
+min_detectados_bordo = 2
+min_detectados_tierra = 2
+min_ventanas_priorizadas = 2
+min_informes_con_resumen = 2
+max_agente_fuera_plazo = 0
+max_agente_rechazos_guardia = 0
+max_entradas_seguro = 0
+max_falsos_positivos_bordo = 0

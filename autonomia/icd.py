@@ -26,6 +26,10 @@ TIPOS_ANOMALIA = ("soc_bajo", "temperatura_bateria", "lcl_disparo", "generacion_
                   "calentador_excesivo", "reinicio_obc", "entrada_seguro", "watchdog_cm5",
                   "corte_subtension")
 SUBSISTEMAS = ("EPS", "TCS", "ADCS", "OBC", "PL")
+PETICIONES = ("CERRAR_PASE", "AVISO_ANOMALIA", "PRIORIZAR_BAJADA")
+# Recomendaciones del agente a tierra: 1 B cada una en el informe
+RECOMENDACIONES = ("REVISAR_PANELES", "REVISAR_TERMICO", "REVISAR_ADCS", "REVISAR_OBC", "REVISAR_CM5",
+                   "DESCARGAR_HK_COMPLETO", "REDUCIR_TRAFICO_LORA", "AMPLIAR_T1")
 
 
 @dataclass(frozen=True)
@@ -104,23 +108,28 @@ class Informe:
     cobertura: float                  # fracción del volcado analizada
     anomalias: list[Anomalia] = field(default_factory=list)
     texto: str | None = None
+    recomendaciones: list[str] = field(default_factory=list)   # códigos de RECOMENDACIONES
 
     def a_bytes(self, max_bytes: int | None = None) -> bytes:
         ordenadas = sorted(self.anomalias, key=lambda a: (-a.severidad, a.t_ini))
         cuerpo = b"".join(a.a_bytes() for a in ordenadas)
+        recs = bytes(RECOMENDACIONES.index(r) for r in self.recomendaciones)
         texto = (self.texto or "").encode()
         if max_bytes is not None:
-            libre = max_bytes - BYTES_CABECERA_INFORME
+            libre = max_bytes - BYTES_CABECERA_INFORME - 1
             n = max(0, min(len(ordenadas), libre // BYTES_ANOMALIA))
             cuerpo = cuerpo[:n * BYTES_ANOMALIA]
-            texto = texto[:max(0, libre - len(cuerpo))]
+            recs = recs[:max(0, libre - len(cuerpo))]
+            texto = texto[:max(0, libre - len(cuerpo) - len(recs))]
         cab = struct.pack(FMT_CABECERA_INFORME, int(self.t), int(self.completo),
                           int(round(self.cobertura * 100)), len(cuerpo) // BYTES_ANOMALIA)
-        return cab + cuerpo + texto
+        return cab + cuerpo + bytes([len(recs)]) + recs + texto
 
 
 @dataclass(frozen=True)
 class Peticion:
-    tipo: str             # CERRAR_PASE | AVISO_ANOMALIA
-    t: float
+    tipo: str             # uno de PETICIONES
+    t: float              # cuándo llega al OBC
     motivo: str
+    datos: dict | None = None      # PRIORIZAR_BAJADA: {"t_ini", "t_fin"}
+    origen: str = "reglas"         # reglas | agente | suelo

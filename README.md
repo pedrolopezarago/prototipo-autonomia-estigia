@@ -1,52 +1,104 @@
 # Prototipo de autonomía · Estigia (Objetivo 3)
 
-Servicio de autonomía para la CM5 de Estigia (CubeSat 2U de Pluton UPV) y un simulador del satélite a nivel ConOps para medirlo. La especificación está en [.plans/autonomia-estigia-spec.md](.plans/autonomia-estigia-spec.md).
+Agente de autonomía para la carga útil de Estigia (CubeSat 2U de Pluton UPV): **un LLM que decide y actúa con herramientas MCP**, encima de una capa determinista que lo hace seguro. Incluye un simulador del satélite a nivel ConOps para medirlo.
 
-> La autonomía **analiza a bordo el registro completo de telemetría** que tierra nunca llega a recibir. Entrega en el AOS un informe compacto de anomalías y vigila la energía durante el pase. **Solo puede pedir** al OBC que cierre el pase antes o avisar de una anomalía. El OBC decide siempre y tierra la puede apagar por telecomando.
+Especificaciones:
+- [.plans/agente-mcp-spec.md](.plans/agente-mcp-spec.md): el agente, las herramientas, la guardia y el estudio de hardware;
+- [.plans/autonomia-estigia-spec.md](.plans/autonomia-estigia-spec.md): el satélite, el ICD y el simulador.
+
+> El agente lee a bordo el **registro completo** de telemetría que tierra nunca recibe. Con él, escribe y prioriza el informe del AOS y decide durante el pase si cerrar antes para llegar con batería al siguiente. **Solo pide**: el OBC decide siempre, una guardia valida cada llamada y un suelo determinista actúa si el LLM falla o llega tarde. Tierra lo apaga por telecomando.
 
 ## Por qué a bordo
 
-Tierra no tiene los datos completos: los tiene el satélite. El OBC guarda todo el housekeeping, pero el TTC (de 1,2 a 19,2 kbps, semidúplex, compartido con LoRa y con una sola estación) solo baja una parte en cada pase. La CM5 se enciende en AOS−t1, analiza el volcado completo y entrega un informe de pocos bytes que cabe en la ráfaga del AOS. Dentro del pase, decidir cerrar antes para llegar con batería al siguiente pase tiene que hacerse a bordo, porque desde AOS+45 s la antena está en LoRa.
+Tierra no tiene los datos completos; los tiene el satélite. El TTC (de 1,2 a 19,2 kbps, semidúplex, compartido con LoRa y con una sola estación) baja en cada pase:
+- el 60 % del housekeeping con la órbita del TFM;
+- el 19 % con la heliosíncrona.
 
-Si tierra tuviera los mismos datos, ganaría tierra. El simulador mide esa diferencia: bytes generados frente a bajados, y fallos que se detectan a bordo frente a los que detectaría tierra con lo que le llega, usando el mismo algoritmo.
+El agente analiza el registro entero en t1. Después gasta ese poco enlace en lo que importa: con `priorizar_bajada`, tierra recibe a resolución completa la ventana de un transitorio que diezmado no vería. Dentro del pase, la decisión de cerrar tiene que tomarse a bordo, porque desde AOS+45 s la antena está en LoRa.
 
 ## Arquitectura
 
 ```
-OBC (Triskel): modos · FDIR · cronograma del pase · conmutador RF · registro HK · árbitro de peticiones
-   │ VOLCADO_HK + EFEMERIDES (CAN, en t1)              ▲ INFORME_AOS · CERRAR_PASE · AVISO_ANOMALIA
-   ▼                                                   │
-CM5: servicio de autonomía (proceso propio, reglas) ───┘      chatbot (independiente, tiene prioridad)
+OBC (Triskel): modos · FDIR · cronograma · conmutador RF · registro HK · ÁRBITRO (OFF/SOMBRA/ACTIVA)
+   │ VOLCADO_HK · EFEMERIDES · telemetría viva          ▲ CERRAR_PASE · AVISO_ANOMALIA · PRIORIZAR_BAJADA
+   ▼                                                    │
+CM5 / Jetson · servicio de autonomía ───────────────────┤
+   ├─ capa determinista: detector · informe · avisos · previsión de energía · suelo de cierre
+   └─ agente LLM ── cliente MCP ══ JSON-RPC ══ servidor MCP ── GUARDIA ── 15 herramientas
+                                                     ▲
+                       Claude Desktop / Claude Code / banco (mismo servidor, misma guardia)
 ```
+
+| Disparo | Cuándo | Qué hace el agente |
+|---|---|---|
+| `informe` | En t1, tras el análisis determinista y hasta el AOS | Resume para tierra, recomienda, avisa, prioriza la ventana de bajada y anota en la bitácora |
+| `vigilancia` | En el pase, solo si el SoC previsto entra en la banda de decisión | Decide si pedir el cierre del pase o ajustar el margen |
+
+Las herramientas de lectura son cálculos deterministas: el LLM decide con números que no inventa. Las de acción pasan por la guardia, que comprueba:
+- el perfil del disparo;
+- el esquema JSON;
+- el presupuesto por activación y por pase;
+- los rangos, la ventana y el plazo.
+
+Después decide el árbitro del OBC. El agente no ve tráfico LoRa, así que los usuarios del chatbot no pueden inyectarle instrucciones.
 
 Cronograma del pase (TFM §1.3.4.3), implementado en el OBC simulado:
 
 | Momento | Qué pasa |
 |---|---|
-| AOS−t1 | Comprobación de salud. Si es correcta, el OBC enciende la CM5, que recibe el volcado, lo analiza y prepara el informe. Si falla, el satélite pasa a SEGURO |
-| AOS | Ráfaga TTC: baliza, informe, eventos y housekeeping que quepa |
+| AOS−t1 | Comprobación de salud. Si es correcta, se enciende la CM5, que recibe el volcado: primero lo analiza la capa determinista y después el agente prepara el informe |
+| AOS | Ráfaga TTC: baliza, informe, eventos, ventana priorizada y housekeeping diezmado |
 | +15 s | Subida de telecomandos, entre ellos `AUTONOMIA_MODO` |
-| +45 s | El conmutador de RF pasa a LoRa y el chatbot atiende. La CM5 vigila la energía |
+| +45 s | Fase LoRa: el chatbot atiende y el servicio vigila la energía |
 | LOS−t2 | Dejan de admitirse mensajes nuevos |
-| LOS | Se apaga la CM5 y el satélite vuelve a ESPERA |
-
-Estados de la autonomía: `OFF`, `SOMBRA` (calcula y pide, pero el OBC no le hace caso; así empieza en vuelo) y `ACTIVA`.
+| LOS | Se apaga la CM5 |
 
 ## Uso
 
 Requiere Python ≥ 3.11 y no tiene dependencias externas.
 
 ```bash
-python -m autonomia evaluar                                   # todos los escenarios
-python -m autonomia simular --escenario escenarios/lcl_entre_pases.toml
-python -m autonomia barrido --escenario escenarios/nominal.toml --param pase.t1_s --valores 30,45,60,120
-python -m autonomia barrido --escenario escenarios/barrido_trafico.toml --param trafico.usuarios --valores 1,2,4,8,16,32
-python -m autonomia simular --escenario escenarios/nominal.toml --exportar-volcados salida/volcados
-python -m autonomia banco --volcado salida/volcados/volcado_04.json     # en la CM5: mide el coste del análisis
+python -m autonomia evaluar                                          # capa determinista sola
+python -m autonomia evaluar --decisor agente                         # agente (cliente guion, perfil CM5)
+python -m autonomia evaluar --decisor agente --hardware jetson_orin_nano
+python -m autonomia barrido --escenario escenarios/lcl_entre_pases.toml --param pase.t1_s \
+       --valores 60,75,90,120,180 --decisor agente --hardware cm5
+python -m autonomia simular --escenario escenarios/agente_activo.toml     # traza en salida/traza.jsonl
 python -m unittest discover tests
 ```
 
-`--decisor llm` usa Ollama solo para comparar con las reglas. Las ejecuciones con LLM se hacen en otra máquina.
+Clientes del agente (`--llm`):
+
+| Cliente | Qué es |
+|---|---|
+| `guion` | **No es un LLM.** Política escrita a mano con el mismo protocolo de herramientas, para probar la tubería en este Mac |
+| `adversario` | Intenta todo lo que la guardia debe parar |
+| `ollama` | `/api/chat` con herramientas (`qwen3:4b` por defecto; el modelo del chatbot no sirve porque no llama herramientas) |
+| `openai` | `llama-server` de llama.cpp o vLLM, por ejemplo en una Jetson |
+
+**Las ejecuciones con LLM real se hacen en otra máquina**:
+
+```bash
+python -m autonomia evaluar --decisor agente --llm ollama --hardware medido    # latencia real de esa máquina
+python -m autonomia evaluar --decisor agente --llm ollama --hardware cm5       # tokens reales proyectados a la CM5
+```
+
+### Servidor MCP para probar a mano
+
+`mcp` congela la simulación en un momento de un pase y expone ese estado por stdio. Las acciones van al árbitro del OBC simulado:
+
+```bash
+python -m autonomia mcp --escenario escenarios/lcl_entre_pases.toml --pase 1 --momento informe --modo ACTIVA
+```
+
+Para registrarlo en Claude Code o Claude Desktop (`.mcp.json` o `claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "estigia": {
+    "command": "python3",
+    "args": ["-m", "autonomia", "mcp", "--escenario", "escenarios/lcl_entre_pases.toml", "--pase", "1", "--momento", "informe", "--modo", "ACTIVA"],
+    "cwd": "/ruta/a/Prototipo de Autonomia" } } }
+```
 
 Interruptor local, para el banco: `touch autonomia.off` o `ESTIGIA_AUTONOMIA=off`.
 
@@ -54,32 +106,38 @@ Interruptor local, para el banco: `touch autonomia.off` o `ESTIGIA_AUTONOMIA=off
 
 | Fichero | Qué es |
 |---|---|
-| `autonomia/servicio.py` | **Código de vuelo** de la CM5: informe, avisos, vigilancia y petición de cierre |
-| `autonomia/analisis.py` | Detectores: límites fijos, desvío respecto al modelo y eventos entre pases. Tierra usa el mismo |
-| `autonomia/energia.py` | Previsión del SoC en el próximo pase y último instante en que conviene cerrar |
-| `autonomia/icd.py` | Mensajes OBC↔CM5 con su tamaño en bytes. Es el borrador del ICD para FSW |
-| `autonomia/decisores/` | `reglas.py` (vuelo) y `llm.py` (solo para comparar) |
-| `autonomia/sim/orbita.py` | Órbita circular con J2, pases sobre ETSIT con elevación ≥ 15º y eclipses |
-| `autonomia/sim/planta.py` | EPS (ICEPS2), calentador autónomo a 15 ºC, LCL, paneles e inyección de fallos |
-| `autonomia/sim/obc.py` | OBC simulado: modos, FDIR, cronograma, registro, watchdog y árbitro |
-| `autonomia/sim/cm5.py`, `lora.py` | La CM5 como hardware (alimentación, arranque, cuelgues) y modelo de tiempos del chatbot |
-| `autonomia/sim/tierra.py` | Lo que baja por el TTC y lo que tierra detecta con ello |
-| `autonomia/mision.py` | El lazo, la comparación con los fallos inyectados y las métricas |
+| `autonomia/agente/agente.py` | Bucle LLM↔herramientas, prompt de sistema y modelo de latencia por hardware |
+| `autonomia/agente/mcp.py` | Servidor y cliente MCP (JSON-RPC 2.0; transportes en proceso y stdio) |
+| `autonomia/agente/herramientas.py` | Las 15 herramientas con su esquema JSON |
+| `autonomia/agente/guardia.py` | Validación de esquema, perfiles, presupuestos y plazos |
+| `autonomia/agente/llm.py` | Clientes Ollama y OpenAI-compatible; sustitutos `guion` y `adversario` |
+| `autonomia/agente/procedimientos.md` | Reglas de vuelo y procedimientos (herramienta y recurso MCP) |
+| `autonomia/agente/gemelo.py` | Estado congelado de la simulación para el servidor `mcp` |
+| `autonomia/servicio.py` | **Código de vuelo** de la CM5: capa determinista, disparadores del agente y suelo |
+| `autonomia/analisis.py`, `energia.py` | Detector de anomalías y previsión de SoC. Tierra usa el mismo detector |
+| `autonomia/icd.py` | Mensajes OBC↔CM5 con su tamaño en bytes: borrador del ICD para FSW |
+| `autonomia/decisores/` | `reglas.py` (respaldo) y `llm.py` (decisor JSON antiguo) |
+| `autonomia/sim/` | Órbita, planta (EPS, térmico, fallos), OBC, CM5, chatbot y tierra |
+| `autonomia/mision.py`, `evaluar.py` | Lazo, comparación con los fallos inyectados y métricas |
 
 ## Estado actual
 
-Los 11 escenarios pasan con el decisor por reglas (`python -m autonomia evaluar`):
+Los 13 escenarios pasan con la capa determinista y con el agente en los dos perfiles. Hay 74 tests. Con el agente:
 
-| Escenario | Resultado |
+| Resultado | |
 |---|---|
-| `nominal` | 8 de 12 pases con carga útil (los otros duran menos de 2 min y son solo TTC), 1,04 Wh por pase y cero falsos positivos |
-| `orbita_sso` | Con la órbita heliosíncrona del chatbot, tierra solo recibe el **19 %** de la telemetría generada. Con la del TFM, el 60 % |
-| `lcl_entre_pases` | Dos disparos de LCL de 10 s: a bordo se detectan los 2, tierra solo 1 |
-| `bateria_justa`, `sombra`, `autonomia_off` | Con 2,3 W de generación, sin autonomía activa una comprobación de salud fallida deja el satélite **15,4 h en modo seguro**. Con ella activa no hay entradas en seguro, a cambio de servir 33 mensajes en lugar de 49 |
-| `panel_degradado` | Se detecta, y la previsión de energía se corrige con la generación medida |
-| `reinicio_obc`, `cm5_cae`, `calentador_largo` | Se detectan a bordo. Tierra también los detecta, porque los eventos y los desvíos persistentes caben en el enlace |
-| `barrido_trafico` | A partir de **4 usuarios** se pierden mensajes en el LOS. Con 5 tokens/s cada respuesta tarda 14 s y t2 = 30 s no basta. Es un aviso para el equipo del chatbot |
+| `agente_activo` | El agente prioriza la bajada de los dos disparos de LCL que solo se veían a bordo. **Tierra pasa de detectar 1 de 2 a 2 de 2** con sus propios datos |
+| `agente_adversario` | La guardia rechaza 522 de 546 llamadas y el suelo cierra los 6 pases que hacía falta: **0 entradas en modo seguro** |
+| **CM5 frente a Jetson** | El prompt del informe ocupa ~1900 tokens. En la CM5 tarda ~110 s y necesita **t1 ≈ 180 s** (+32 % de energía de carga útil por pase). En la Jetson tarda ~15 s y basta **t1 ≈ 75 s** |
+| Contexto precargado | Una ronda LLM↔herramienta menos por activación (1,2 llamadas en lugar de 2,2) |
 
-Propuesta para FSW: **t1 = 60 s**. Por debajo de 50 s el informe sale incompleto: el arranque de la CM5 (40 s, provisional) domina sobre el volcado por CAN (~3 s para 195 KB) y el análisis. Cada 30 s de t1 cuestan unos 0,08 Wh por pase.
+Hallazgos de la capa determinista, que siguen vigentes:
+- Con batería justa, la autonomía evita 15,4 h en modo seguro.
+- Con 4 usuarios o más, el chatbot pierde mensajes en el LOS.
+- t1 = 60 s basta si no hay agente.
 
-**Todos los números físicos son provisionales**, marcados así en `config.toml`. La carga útil se modela en el peor caso, a 10 W todo el tiempo que está encendida. Faltan los consumos reales de la CM5 y de LoRa, los tokens/s, la batería, la generación y la inclinación de la órbita (ver la spec, §12).
+**Todos los números físicos y los perfiles de hardware son provisionales**, marcados así en `config.toml`. Faltan:
+- tokens/s y tiempo de carga del modelo medidos en la CM5 y en una Jetson;
+- consumos reales;
+- inclinación de la órbita;
+- comparar varios LLM reales con el `guion` (spec del agente, §9).
