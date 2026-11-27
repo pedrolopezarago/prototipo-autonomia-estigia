@@ -1,4 +1,4 @@
-descripcion = "Como nominal, pero con la órbita heliosíncrona de 97,5º que usa el chatbot, para comparar con la del TFM."
+descripcion = "Como nominal, pero con la órbita heliosíncrona de 97,5º, para comparar con la órbita de referencia de inclinación media."
 duracion_s = 172800.0
 
 [config.orbita]

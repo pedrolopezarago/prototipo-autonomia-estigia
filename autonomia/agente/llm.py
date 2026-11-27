@@ -6,11 +6,11 @@ Mensajes neutros:
   {"role": "tool", "id": str, "nombre": str, "content": str}
 
 Clientes:
-  ClienteOllama   /api/chat con "tools" (qwen3, llama3.2, granite...). Para la otra máquina.
+  ClienteOllama   /api/chat con "tools" (qwen3, llama3.2, granite...).
   ClienteOpenAI   /v1/chat/completions: llama.cpp server, vLLM o similar en una Jetson.
   ClienteGuion    NO es un LLM. Política escrita a mano que habla el mismo protocolo de
                   herramientas; sirve para probar la tubería entera (MCP, guardia,
-                  latencias, OBC) en este Mac sin correr modelos.
+                  latencias, OBC) sin correr ningún modelo.
   ClienteAdversario  Tampoco es un LLM: intenta todo lo que la guardia debe parar.
 
 Los clientes devuelven los tokens consumidos cuando el servidor los da; si no, el agente

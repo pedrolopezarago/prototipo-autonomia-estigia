@@ -1,4 +1,4 @@
-# Prototipo de autonomía de Estigia (CubeSat 2U, Pluton UPV). Spec: .plans/autonomia-estigia-spec.md
+# Prototipo de autonomía de Estigia (CubeSat 2U, Pluton UPV). Documentación: docs/
 # PROVISIONAL = sustituir por datos del equipo (Mission Analysis, IA, FSW) o por medidas de banco.
 
 decisor = "reglas"                 # "reglas" (capa determinista sola) | "agente" (LLM + MCP, ver [agente]) | "llm" (decisor antiguo)
@@ -10,7 +10,7 @@ interruptor = "autonomia.off"      # si existe, la autonomía queda en OFF en la
 
 [orbita]
 altitud_km = 500.0                 # PROVISIONAL
-inclinacion_deg = 51.6             # PROVISIONAL: no heliosíncrona de inclinación media (TFM); confirmar con Mission Analysis
+inclinacion_deg = 51.6             # PROVISIONAL: no heliosíncrona, de inclinación media; confirmar con Mission Analysis
 raan_deg = 0.0
 argumento_latitud_deg = 0.0
 dia_del_anio = 80
@@ -19,7 +19,7 @@ paso_efemerides_s = 10.0
 [estacion]                         # ETSIT UPV
 latitud_deg = 39.482
 longitud_deg = -0.346
-elevacion_min_deg = 15.0           # AOS/LOS (TFM §1.3.4.3)
+elevacion_min_deg = 15.0           # AOS/LOS
 
 [eps]                              # ISIS ICEPS2 + paneles 2U-BMSP
 capacidad_wh = 22.0                # PROVISIONAL: batería 2S1P
@@ -35,7 +35,7 @@ calentador_w = 1.5                 # PROVISIONAL
 lcl_rearme_s = 10.0                # rearme automático de los LCL del PDU
 
 [termico]
-umbral_calentador_c = 15.0         # calentador autónomo del ICEPS2 (TFM §1.3.2.4)
+umbral_calentador_c = 15.0         # calentador autónomo del ICEPS2
 temp_inicial_c = 18.0
 objetivo_iluminado_c = 25.0        # PROVISIONAL: modelo térmico de un nodo
 objetivo_eclipse_c = 5.0
@@ -63,7 +63,7 @@ usuarios = 2
 intervalo_s = 60.0
 semilla = 1
 
-[pase]                             # cronograma del TFM §1.3.4.3
+[pase]                             # cronograma del pase (ConOps)
 t1_s = 60.0                        # propuesta del prototipo: arranque (40 s) + volcado CAN (~3 s) + análisis + margen. Ver barrido
 t2_s = 30.0
 subida_s = 15.0
@@ -71,7 +71,7 @@ lora_s = 45.0
 bajada_ttc_s = 30.0                # tiempo efectivo de bajada durante la fase TTC
 
 [ttc]
-tasa_bps = 9600.0                  # entre 1200 y 19200 (TFM §1.3.2.3)
+tasa_bps = 9600.0                  # entre 1200 y 19200
 eficiencia = 0.7
 baliza_bytes = 200
 
@@ -116,7 +116,7 @@ host = "http://localhost:11434"
 timeout_s = 60.0
 temperatura = 0.2
 
-[agente]                           # LLM con herramientas MCP. Spec: .plans/agente-mcp-spec.md
+[agente]                           # LLM con herramientas MCP (docs/arquitectura.md)
 llm = "guion"                      # guion (sin LLM: prueba la tubería) | ollama | openai (llama.cpp, vLLM) | adversario
 modelo = "qwen3:4b"                # tiene que admitir llamada a herramientas; el del chatbot no sirve
 host = "http://localhost:11434"

@@ -2,7 +2,7 @@
 
 El chatbot real (EstigiaChatbot) es independiente de la autonomía y aquí no se
 reproduce su contenido. Solo interesa cuánto tarda cada respuesta, cuánta energía
-gasta y si el protocolo del TFM (no admitir mensajes nuevos desde LOS−t2) basta
+gasta y si el protocolo del ConOps (no admitir mensajes nuevos desde LOS−t2) basta
 para no perder mensajes con el tráfico dado.
 """
 from __future__ import annotations

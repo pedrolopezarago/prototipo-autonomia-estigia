@@ -1,2 +1,2 @@
 # Sin dependencias externas: solo la biblioteca estándar (Python >= 3.11).
-# El operador LLM habla con Ollama por HTTP con urllib; no necesita el paquete ollama.
+# Los clientes LLM (Ollama, API compatible con OpenAI) usan urllib; no hace falta ningún SDK.

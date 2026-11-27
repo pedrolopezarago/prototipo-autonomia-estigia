@@ -5,7 +5,7 @@
                    informe, vigilancia de energía, chatbot)
 
 Al final compara lo detectado a bordo y en tierra con los fallos inyectados
-(la verdad de referencia del escenario) y calcula las métricas de la spec §7.3.
+(la verdad de referencia del escenario) y calcula las métricas (docs/simulador.md).
 """
 from __future__ import annotations
 

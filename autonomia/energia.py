@@ -1,4 +1,4 @@
-"""Previsión de energía de la CM5 (spec §6.3).
+"""Previsión de energía de la carga útil.
 
 Estima el SoC con el que se llegará al inicio del próximo pase (AOS−t1) y el último
 momento en que cerrar el pase actual todavía deja llegar con el margen pedido. Usa

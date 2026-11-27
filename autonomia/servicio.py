@@ -1,4 +1,4 @@
-"""Servicio de autonomía de la CM5 (spec §6 y spec del agente). Es el código que iría en vuelo.
+"""Servicio de autonomía de la carga útil (docs/arquitectura.md). Es el código que iría en vuelo.
 
 Proceso aparte del chatbot. Dos capas:
 

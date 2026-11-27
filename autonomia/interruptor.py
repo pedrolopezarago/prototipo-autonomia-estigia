@@ -1,4 +1,4 @@
-"""Interruptor de apagado (regla 05).
+"""Interruptor local de apagado, para el banco de pruebas.
 
 La autonomía está desactivada si existe el fichero bandera o si la variable de entorno
 ESTIGIA_AUTONOMIA vale "off". Se consulta en cada paso, así que se puede apagar en

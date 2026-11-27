@@ -7,3 +7,6 @@ autonomia.off
 docs/*.pptx
 docs/*.pdf
 *.pptx
+
+# Notas de trabajo internas
+.plans/

@@ -1,8 +1,7 @@
-"""Decisor LLM: solo para comparar con las reglas en simulación (spec §6.4).
+"""Decisor LLM de primera generación: una sola pregunta con salida JSON, sin herramientas.
 
-Habla con Ollama por HTTP con salida JSON. En vuelo no se usa: el chatbot ocupa la
-CM5 durante el pase y el consumo manda. Las ejecuciones reales se hacen en otra
-máquina; los tests usan un cliente falso.
+Se conserva para comparar con el agente (autonomia/agente/), que es el diseño actual.
+Habla con Ollama por HTTP; los tests usan un cliente falso.
 """
 from __future__ import annotations
 

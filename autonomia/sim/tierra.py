@@ -1,6 +1,6 @@
 """Segmento de tierra (ETSIT): lo que llega por el TTC y lo que tierra puede detectar con ello.
 
-Es la línea base para medir la ventaja de analizar a bordo (spec §3). Tierra usa el
+Es la línea base para medir la ventaja de analizar a bordo (docs/mision.md). Tierra usa el
 mismo detector que la CM5, pero solo sobre lo que cabe en el enlace: baliza, informe
 de a bordo, eventos y el housekeeping diezmado al presupuesto de bytes del pase.
 """

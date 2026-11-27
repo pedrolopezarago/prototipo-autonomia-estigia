@@ -1,6 +1,6 @@
 """OBC simulado (Triskel): el maestro del satélite.
 
-Reproduce lo que el TFM (§1.3.4) asigna al OBC y que la autonomía no toca:
+Reproduce lo que el ConOps de Estigia asigna al OBC y que la autonomía no toca:
   - máquina de modos: INICIALIZACION → ESPERA ↔ NOMINAL, y SEGURO ante fallos;
   - FDIR: SoC o temperatura fuera de rango → SEGURO;
   - cronograma del pase: AOS−t1 comprobación de salud y encendido de la CM5,

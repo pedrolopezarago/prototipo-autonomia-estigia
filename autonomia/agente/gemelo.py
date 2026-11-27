@@ -1,6 +1,6 @@
 """Gemelo congelado: corre la simulación hasta un momento de un pase y expone ese
 estado por MCP, para conectar cualquier cliente (Claude Desktop, Claude Code, un
-agente con Ollama en otra máquina) y probar las herramientas a mano.
+agente con Ollama en una máquina con GPU) y probar las herramientas a mano.
 
   python -m autonomia mcp --escenario escenarios/lcl_entre_pases.toml --pase 1 --momento informe
 

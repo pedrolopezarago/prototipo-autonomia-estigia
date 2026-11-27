@@ -2,7 +2,7 @@
 
 - EPS (ISIS ICEPS2): batería 2S1P, paneles fijos en el cuerpo y canales del PDU con
   LCL de rearme automático. El calentador de la batería es autónomo, con umbral de
-  15 ºC (TFM §1.3.2.4): ni el OBC ni la CM5 lo mandan.
+  15 ºC: ni el OBC ni la CM5 lo mandan.
 - Actitud (ISIS iMTQ): solo magnetopares, sin apuntamiento fino. La generación es una
   media con variación lenta por el giro, no depende de ningún modo de apuntamiento.
 - Cargas: plataforma, iMTQ, transmisor TTC, calentador y carga útil (CM5 + LoRa),

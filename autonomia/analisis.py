@@ -1,4 +1,4 @@
-"""Detección de anomalías en el registro de housekeeping (spec §6.1).
+"""Detección de anomalías en el registro de housekeeping (docs/arquitectura.md).
 
 Es código de vuelo: corre en la CM5 sobre el volcado completo. Tierra usa la misma
 función sobre lo que le llega por el TTC, para que la comparación entre detectar a

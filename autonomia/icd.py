@@ -1,4 +1,4 @@
-"""Mensajes entre el OBC y la CM5: borrador del ICD propuesto a FSW (spec §5).
+"""Mensajes entre el OBC y la CM5: borrador del ICD propuesto a FSW (docs/icd.md).
 
 Cada mensaje tiene un tamaño en bytes calculado con struct, para dimensionar el
 volcado por CAN y el informe que va en la ráfaga del AOS. El formato concreto lo
