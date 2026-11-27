@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 salida/
 autonomia.off
+
+# Presentaciones y documentos exportados: no se publican
+docs/*.pptx
+docs/*.pdf
+*.pptx
